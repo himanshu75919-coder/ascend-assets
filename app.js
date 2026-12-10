@@ -1139,3 +1139,13 @@ async function boot() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
+
+/* once a day, quietly refresh imported official batches from the device session */
+setTimeout(() => {
+  try {
+    if (!offSession()) return;
+    const last = Number(localStorage.getItem('onyx.off.refresh') || 0);
+    if (last && Date.now() - last < 86400000) return;
+    offRefreshAll(false).catch(() => {});
+  } catch (e) {}
+}, 9000);
