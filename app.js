@@ -411,14 +411,15 @@ function adminPage() {
 
   <form class="sync-form" id="officialForm">
     <h2 style="margin:0;font-size:17px">Official site se auto update</h2>
-    <small style="color:var(--muted)">parmaracademy.in me login karke apne batches import karo. Login details encrypted save hoti hain, sirf server par.</small>
+    <small style="color:var(--muted)">parmaracademy.in ka login yahin aapke browser me hota hai (official site server IPs block karti hai). Password sirf official site ko jaata hai — hamare server par save nahi hota. Sirf token aapke device me rehta hai.</small>
     <div class="sync-grid">
       <label>Official email / phone <input id="offEmail" autocomplete="username" placeholder="aapka login"></label>
       <label>Password <input id="offPass" type="password" autocomplete="current-password" placeholder="password"></label>
     </div>
     <div class="sync-actions">
-      <button class="primary" type="submit">Login & save</button>
-      <button class="secondary" type="button" id="offBatches">Mere batches laao</button>
+      <button class="primary" type="submit">Login &amp; batches laao</button>
+      <button class="secondary" type="button" id="offBatches">Mere batches</button>
+      <button class="secondary" type="button" id="offRefresh">Sab refresh karo</button>
       <button class="secondary" type="button" id="offStatus">Status</button>
     </div>
     <div id="offList" class="off-list"></div>
@@ -472,22 +473,233 @@ function bindAdmin() {
   if (!offForm) return;
   offForm.onsubmit = (e) => {
     e.preventDefault();
-    officialCall({ op: 'login', email: $('#offEmail').value, password: $('#offPass').value }).then((j) => {
-      if (j && j.ok) {
+    offLog('Login ho raha hai…');
+    offLogin($('#offEmail').value.trim(), $('#offPass').value)
+      .then((session) => {
         $('#offPass').value = '';
-        officialCall({ op: 'batches' });
-      }
+        offLog('Login successful' + (session.name ? ' · ' + session.name : '') + ' — ab batches laa raha hoon…', true);
+        return offBatches();
+      })
+      .then((list) => {
+        renderBatches(list);
+        offLog(list.length + ' batches mile. Jise chahiye uske aage Import ↗ dabao.', true);
+      })
+      .catch((err) => offLog('Error: ' + err.message, false));
+  };
+  $('#offBatches').onclick = () => {
+    offLog('Batches laa raha hoon…');
+    offBatches()
+      .then((list) => { renderBatches(list); offLog(list.length + ' batches mile.', true); })
+      .catch((err) => offLog('Error: ' + err.message, false));
+  };
+  $('#offRefresh').onclick = () => {
+    offLog('Saare imported batches refresh ho rahe hain…');
+    offRefreshAll(false)
+      .then((done) => offLog(done.length + ' batches refresh ho gaye. Naye classes site par aa gaye.', true))
+      .catch((err) => offLog('Error: ' + err.message, false));
+  };
+  $('#offStatus').onclick = () => {
+    officialCall({ op: 'status' }).then((j) => {
+      if (j && j.importedBatches) renderImported(j.importedBatches);
     });
   };
-  $('#offBatches').onclick = () => officialCall({ op: 'batches' });
-  $('#offStatus').onclick = () => officialCall({ op: 'status' });
+  officialCall({ op: 'status' }).then((j) => {
+    if (j && j.importedBatches) renderImported(j.importedBatches);
+    const s = offSession();
+    if (s) offLog('Aap is device par ' + (s.name || s.userId) + ' se logged in ho.', true);
+  });
+}
+
+/* ---------------- official site (browser side) ---------------- */
+const OFF_BASE = 'https://parmaracademyapi.classx.co.in';
+const OFF_HEAD = { 'Client-Service': 'Appx', 'Auth-Key': 'appxapi', source: 'website', Accept: 'application/json' };
+
+function offSession() {
+  try { return JSON.parse(localStorage.getItem('onyx.off') || 'null'); } catch (e) { return null; }
+}
+function offSaveSession(s) {
+  try { localStorage.setItem('onyx.off', JSON.stringify(s)); } catch (e) {}
+}
+function offLog(msg, ok) {
+  const out = $('#offOut');
+  if (!out) return;
+  out.textContent = msg;
+  out.dataset.state = ok === undefined ? '' : ok ? 'ok' : 'err';
+}
+
+async function offLogin(email, password) {
+  if (!email || !password) throw new Error('email aur password dono chahiye');
+  const body = new URLSearchParams();
+  body.append('email', email);
+  body.append('password', password);
+  const r = await fetch(OFF_BASE + '/post/userLogin', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, OFF_HEAD),
+    body: body.toString(),
+  });
+  const j = await r.json().catch(() => ({}));
+  const d = j.data || {};
+  const token = d.token || d.access_token || '';
+  if (!token) throw new Error((j.message || 'login fail') + ' (http ' + r.status + ')');
+  const session = { token: token, userId: String(d.userid || d.user_id || d.id || ''), name: d.name || email, at: Date.now() };
+  offSaveSession(session);
+  return session;
+}
+
+async function offGet(path) {
+  const s = offSession();
+  if (!s || !s.token) throw new Error('pehle official login karo');
+  const r = await fetch(OFF_BASE + path, {
+    headers: Object.assign({ Authorization: s.token, 'User-ID': s.userId }, OFF_HEAD),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (j && j.status && Number(j.status) !== 200 && !j.data) throw new Error(j.message || 'http ' + r.status);
+  return j;
+}
+
+async function offBatches() {
+  const s = offSession();
+  if (!s) throw new Error('pehle official login karo');
+  const j = await offGet('/get/mycoursev2?userid=' + encodeURIComponent(s.userId));
+  const arr = Array.isArray(j) ? j : j.data || [];
+  return (Array.isArray(arr) ? arr : [])
+    .map((b) => ({
+      id: String(b.id || b.course_id || b.batch_id || ''),
+      name: String(b.title || b.name || b.course_name || b.batch_name || 'Batch'),
+      cover: String(b.image || b.thumbnail || b.image_url || b.course_image || ''),
+      chapters: (b.chapters || b.folders || []).length || 0,
+    }))
+    .filter((b) => b.id);
+}
+
+function offKind(key, url) {
+  const k = String(key || '').toLowerCase();
+  const u = String(url || '').toLowerCase();
+  if (/pdf|note|document|dpp|assignment|handwritten/.test(k)) return 'pdf';
+  if (/video|hls|m3u8|stream|youtube|vimeo|lecture|link/.test(k)) return 'video';
+  if (/\.pdf(\?|$)/.test(u)) return 'pdf';
+  if (/\.(mp4|m3u8|webm|mkv|mov)(\?|$)/.test(u) || /\/video|\/hls/.test(u)) return 'video';
+  if (/pdf|note/.test(u)) return 'pdf';
+  return '';
+}
+
+function offPick(obj, keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const v = obj[keys[i]];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+function offWalk(node, chapterHint, out) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    node.forEach((n) => offWalk(n, chapterHint, out));
+    return;
+  }
+  const title = offPick(node, ['title', 'Title', 'name', 'Name', 'lecture_name', 'item_title']);
+  const chapter = offPick(node, ['folder_name', 'chapter', 'subject', 'folder', 'section', 'course_name']) || chapterHint || 'General';
+  const videos = [];
+  const pdfs = [];
+  Object.keys(node).forEach((k) => {
+    const v = node[k];
+    if (typeof v !== 'string' || !/^https?:\/\//i.test(v)) return;
+    const kind = offKind(k, v);
+    if (kind === 'video' && videos.indexOf(v) < 0) videos.push(v);
+    if (kind === 'pdf' && pdfs.indexOf(v) < 0) pdfs.push(v);
+  });
+  if (title && (videos.length || pdfs.length)) out.push({ title: title, chapter: chapter, videos: videos, pdfs: pdfs });
+  Object.keys(node).forEach((k) => {
+    const v = node[k];
+    if (v && typeof v === 'object') {
+      const hint = /folder|chapter|section|subject/i.test(k) ? offPick(node, ['title', 'name']) || chapter : chapter;
+      offWalk(v, hint, out);
+    }
+  });
+}
+
+function offNormalize(records) {
+  const out = [];
+  offWalk(records, '', out);
+  const seen = {};
+  return out.filter((x) => {
+    const k = (x.chapter + '|' + x.title).toLowerCase();
+    if (seen[k]) return false;
+    seen[k] = 1;
+    return true;
+  });
+}
+
+async function offImport(officialId, name, cover) {
+  const j = await offGet('/get/course_class_freecontentv2?courseid=' + encodeURIComponent(officialId) + '&start=0&folder_wise_course=1');
+  const arr = Array.isArray(j) ? j : j.data || [];
+  if (!Array.isArray(arr) || !arr.length) throw new Error('is batch me content nahi mila');
+  const items = offNormalize(arr).map((x, n) => ({
+    id: 'of' + n,
+    title: x.title,
+    chapter: x.chapter || 'General',
+    videos: x.videos.map((u) => ({ u: u })),
+    pdfs: x.pdfs.map((u) => ({ u: u })),
+    tests: [],
+  }));
+  if (!items.length) throw new Error('playable files nahi mile (sample: ' + JSON.stringify(arr[0] || {}).slice(0, 160) + ')');
+  const chapters = [];
+  items.forEach((i) => { if (chapters.indexOf(i.chapter) < 0) chapters.push(i.chapter); });
+  const batch = {
+    id: 'off-' + officialId,
+    name: name || 'Official batch ' + officialId,
+    cover: cover || '',
+    chapters: chapters,
+    items: items,
+    officialId: officialId,
+    importedAt: new Date().toISOString(),
+  };
+  const res = await officialCall({ op: 'saveBatch', batch: batch });
+  if (!res || !res.ok) throw new Error((res && res.error) || 'server par save nahi hua');
+  return batch;
+}
+
+async function offRefreshAll(loud) {
+  const st = await officialCall({ op: 'status' });
+  const list = (st && st.importedBatches) || [];
+  const done = [];
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    try {
+      const got = await offImport(String(b.id).replace(/^off-/, ''), b.name, b.cover || '');
+      done.push(got.name);
+      if (loud) offLog('Refresh ' + (i + 1) + '/' + list.length + ' · ' + got.name + ' (' + (got.items || []).length + ' items)', true);
+    } catch (e) {
+      if (loud) offLog('Fail: ' + b.name + ' — ' + e.message, false);
+    }
+  }
+  try { localStorage.setItem('onyx.off.refresh', String(Date.now())); } catch (e) {}
+  if (done.length) renderImported(list);
+  return done;
+}
+
+function renderImported(list) {
+  const box = $('#offList');
+  if (!box || !list || !list.length) return;
+  const existing = box.querySelectorAll('[data-import]').length;
+  if (existing) return;
+  box.innerHTML = '<p class="empty-note">Site par ye official batches lage hue hain:</p>' + list.map((b) => `<div class="off-row">
+      <span class="off-dot">✓</span>
+      <div><b>${esc(b.name)}</b><small>${esc(b.id)} · ${b.chapters || 0} chapters · ${b.items || 0} items</small></div>
+      <button class="secondary" data-remove="${esc(b.id)}">Remove</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-remove]').forEach((btn) => {
+    btn.onclick = () => {
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      officialCall({ op: 'removeBatch', batchId: btn.dataset.remove }).then(() => location.reload());
+    };
+  });
 }
 
 function officialCall(payload) {
   const key = ($('#syncKey') || {}).value || state.syncKey || '';
   state.syncKey = key; persist();
-  const out = $('#offOut');
-  if (out) { out.textContent = 'Working…'; out.dataset.state = ''; }
   return fetch('/api/official?key=' + encodeURIComponent(key), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -495,15 +707,15 @@ function officialCall(payload) {
   })
     .then((r) => r.json())
     .then((j) => {
-      if (out) {
-        out.textContent = JSON.stringify(j, null, 2);
-        out.dataset.state = j.ok ? 'ok' : 'err';
-      }
-      if (j.ok && j.batches) renderBatches(j.batches);
+      if (payload.op === 'status' || payload.op === 'saveBatch') return j;
+      const out = $('#offOut');
+      if (out) { out.textContent = JSON.stringify(j, null, 2); out.dataset.state = j.ok ? 'ok' : 'err'; }
       return j;
     })
     .catch((e) => {
+      const out = $('#offOut');
       if (out) { out.textContent = 'Error: ' + e.message; out.dataset.state = 'err'; }
+      return { ok: false, error: e.message };
     });
 }
 
@@ -523,7 +735,17 @@ function renderBatches(list) {
     btn.onclick = () => {
       btn.disabled = true;
       btn.textContent = 'Importing…';
-      officialCall({ op: 'import', batchId: btn.dataset.import, name: btn.dataset.name, cover: btn.dataset.cover });
+      offImport(btn.dataset.import, btn.dataset.name, btn.dataset.cover)
+        .then((batch) => {
+          btn.textContent = 'Added ✓';
+          offLog('"' + batch.name + '" import ho gaya — ' + batch.chapters.length + ' chapters, ' + batch.items.length + ' items. Home par naya batch card aa gaya.', true);
+          setTimeout(() => location.reload(), 1600);
+        })
+        .catch((err) => {
+          btn.disabled = false;
+          btn.textContent = 'Import ↗';
+          offLog('Import fail: ' + err.message, false);
+        });
     };
   });
 }
