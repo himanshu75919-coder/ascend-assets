@@ -9,6 +9,9 @@
 const ASSET = 'https://cdn.jsdelivr.net/gh/himanshu75919-coder/ascend-assets@main/';
 const LIVE = 'https://fs1icy-violet-46552000-43c2065b6d0c.herokuapp.com/dl/';
 const STORE = 'ascend_workspace_v2';
+const isUrl = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
+const fileUrl = (f) => (isUrl(f && f.u) ? f.u : LIVE + (f && f.i));
+const proxyUrl = (f) => (isUrl(f && f.u) ? '/api/media?u=' + encodeURIComponent(f.u) : '/api/media?id=' + encodeURIComponent(f && f.i));
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -68,7 +71,7 @@ function bytes(n) {
 }
 function dl(x, k, i = 0, label = 'Download') {
   const f = x[k][i];
-  return `<a class="download-link" href="${esc(LIVE + f.i)}" download target="_blank" rel="noopener noreferrer">↓ ${label}</a>`;
+  return `<a class="download-link" href="${esc(fileUrl(f))}" download target="_blank" rel="noopener noreferrer">↓ ${label}</a>`;
 }
 
 /* ---------------- data ---------------- */
@@ -404,6 +407,22 @@ function adminPage() {
       <button class="secondary" type="button" id="syncPull">Pull from source URL</button>
     </div>
     <output id="syncOut" class="sync-out"></output>
+  </form>
+
+  <form class="sync-form" id="officialForm">
+    <h2 style="margin:0;font-size:17px">Official site se auto update</h2>
+    <small style="color:var(--muted)">parmaracademy.in me login karke apne batches import karo. Login details encrypted save hoti hain, sirf server par.</small>
+    <div class="sync-grid">
+      <label>Official email / phone <input id="offEmail" autocomplete="username" placeholder="aapka login"></label>
+      <label>Password <input id="offPass" type="password" autocomplete="current-password" placeholder="password"></label>
+    </div>
+    <div class="sync-actions">
+      <button class="primary" type="submit">Login & save</button>
+      <button class="secondary" type="button" id="offBatches">Mere batches laao</button>
+      <button class="secondary" type="button" id="offStatus">Status</button>
+    </div>
+    <div id="offList" class="off-list"></div>
+    <output id="offOut" class="sync-out"></output>
   </form>`;
 }
 
@@ -448,6 +467,65 @@ function bindAdmin() {
   };
   $('#syncStatus').onclick = () => syncCall({ op: 'status' });
   $('#syncPull').onclick = () => syncCall({ op: 'pull' });
+
+  const offForm = $('#officialForm');
+  if (!offForm) return;
+  offForm.onsubmit = (e) => {
+    e.preventDefault();
+    officialCall({ op: 'login', email: $('#offEmail').value, password: $('#offPass').value }).then((j) => {
+      if (j && j.ok) {
+        $('#offPass').value = '';
+        officialCall({ op: 'batches' });
+      }
+    });
+  };
+  $('#offBatches').onclick = () => officialCall({ op: 'batches' });
+  $('#offStatus').onclick = () => officialCall({ op: 'status' });
+}
+
+function officialCall(payload) {
+  const key = ($('#syncKey') || {}).value || state.syncKey || '';
+  state.syncKey = key; persist();
+  const out = $('#offOut');
+  if (out) { out.textContent = 'Working…'; out.dataset.state = ''; }
+  return fetch('/api/official?key=' + encodeURIComponent(key), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+    .then((r) => r.json())
+    .then((j) => {
+      if (out) {
+        out.textContent = JSON.stringify(j, null, 2);
+        out.dataset.state = j.ok ? 'ok' : 'err';
+      }
+      if (j.ok && j.batches) renderBatches(j.batches);
+      return j;
+    })
+    .catch((e) => {
+      if (out) { out.textContent = 'Error: ' + e.message; out.dataset.state = 'err'; }
+    });
+}
+
+function renderBatches(list) {
+  const box = $('#offList');
+  if (!box) return;
+  if (!list || !list.length) {
+    box.innerHTML = '<p class="empty-note">Koi batch nahi mila.</p>';
+    return;
+  }
+  box.innerHTML = list.map((b) => `<div class="off-row">
+      ${b.cover ? `<img src="${esc(b.cover)}" alt="">` : '<span class="off-dot">▦</span>'}
+      <div><b>${esc(b.name)}</b><small>ID ${esc(b.id)}${b.chapters ? ' · ' + b.chapters + ' chapters' : ''}</small></div>
+      <button class="secondary" data-import="${esc(b.id)}" data-name="${esc(b.name)}" data-cover="${esc(b.cover || '')}">Import ↗</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-import]').forEach((btn) => {
+    btn.onclick = () => {
+      btn.disabled = true;
+      btn.textContent = 'Importing…';
+      officialCall({ op: 'import', batchId: btn.dataset.import, name: btn.dataset.name, cover: btn.dataset.cover });
+    };
+  });
 }
 
 /* ---------------- router ---------------- */
@@ -501,7 +579,7 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     $('#playerContent').innerHTML = playerShell(x,
       '<video id="lectureVideo" controls playsinline preload="auto"></video>',
       'Connecting to the lecture…',
-      `<a class="download-link" href="${esc(LIVE + f.i)}" download>↓ Download video</a><button id="retryVideo">↻ Retry</button><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+      `<a class="download-link" href="${esc(fileUrl(f))}" download target="_blank" rel="noopener">↓ Download video</a><button id="retryVideo">↻ Retry</button><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
       related);
     if (!dlg.open) dlg.showModal();
     $('#closePlayer').onclick = closePlayer;
@@ -509,7 +587,7 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     const video = $('#lectureVideo');
     const status = (s) => { const n = $('#mediaStatus'); if (n) n.textContent = s; };
     const startAt = state.positions[uid] || 0;
-    video.src = LIVE + f.i;
+    video.src = fileUrl(f);
     video.onloadedmetadata = () => {
       if (startAt && startAt < video.duration - 5) video.currentTime = startAt;
     };
@@ -518,8 +596,19 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     video.onerror = () => status('Could not start this video. Tap Retry, or use Download.');
     const save = () => { if (video.currentTime) { state.positions[uid] = video.currentTime; persist(); } };
     video.ontimeupdate = () => { if (Date.now() - (save.t || 0) > 4000) { save.t = Date.now(); save(); } };
-    $('#retryVideo').onclick = () => { const t = video.currentTime || 0; video.src = LIVE + f.i; video.load(); video.currentTime = t; video.play().catch(() => {}); };
+    $('#retryVideo').onclick = () => { const t = video.currentTime || 0; video.src = fileUrl(f); video.load(); video.currentTime = t; video.play().catch(() => {}); };
     cleanup = () => { save(); video.pause(); video.removeAttribute('src'); video.load(); };
+    return;
+  }
+
+  if (k === 'tests' && isUrl(f.u)) {
+    $('#playerContent').innerHTML = playerShell(x,
+      `<div class="pdf-host"><iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(proxyUrl(f))}" allow="fullscreen"></iframe></div>`,
+      'Official test',
+      `<a class="download-link" href="${esc(fileUrl(f))}" target="_blank" rel="noopener">↗ Open original test</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+      related);
+    if (!dlg.open) dlg.showModal();
+    $('#closePlayer').onclick = closePlayer;
     return;
   }
 
@@ -552,7 +641,7 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   $('#playerContent').innerHTML = playerShell(x,
     '<div class="pdf-host" id="pdfHost"><div class="loader"><span class="spinner"></span><p id="pdfMsg">Connecting to your notes…</p><div class="pdf-progress"><i id="pdfBar"></i></div></div></div>',
     'Opening PDF…',
-    `<a class="download-link" id="pdfDl" href="${esc(LIVE + f.i)}" download target="_blank" rel="noopener">↓ Download PDF</a><button id="retryPdf">↻ Retry</button><a class="secondary" id="pdfFull" href="#" target="_blank">↗ Open full page</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+    `<a class="download-link" id="pdfDl" href="${esc(fileUrl(f))}" download target="_blank" rel="noopener">↓ Download PDF</a><button id="retryPdf">↻ Retry</button><a class="secondary" id="pdfFull" href="#" target="_blank">↗ Open full page</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
     related);
   if (!dlg.open) dlg.showModal();
   $('#closePlayer').onclick = closePlayer;
@@ -564,13 +653,13 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     if (!host) return;
     if (!blobMode) {
       // first try: let the browser's PDF viewer stream it straight from our proxy
-      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="/api/media?id=${encodeURIComponent(f.i)}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
+      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(proxyUrl(f))}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
       const st = $('#mediaStatus');
       if (st) st.textContent = 'Streaming PDF…';
       const full = $('#pdfFull');
-      if (full) full.href = '/api/media?id=' + encodeURIComponent(f.i);
+      if (full) full.href = proxyUrl(f);
       const dl = $('#pdfDl');
-      if (dl) dl.href = LIVE + f.i;
+      if (dl) dl.href = fileUrl(f);
       cleanup = () => {};
       return;
     }
