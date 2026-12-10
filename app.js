@@ -125,8 +125,9 @@ function applyBrand() {
 /* ---------------- cover ---------------- */
 function coverSrc(c) {
   if (c.cover) return c.cover;
-  if (['g', 'r', 'e', 'm'].includes(c.id)) return ASSET + 'batch-' + c.id + '.webp';
-  if (c.id === 'nirman-2026') return ASSET + 'batch-nirman.webp';
+  const V = '-v2'; // cache-busted filenames so old covers never stick
+  if (['g', 'r', 'e', 'm'].includes(c.id)) return ASSET + 'batch-' + c.id + V + '.webp';
+  if (c.id === 'nirman-2026') return ASSET + 'batch-nirman' + V + '.webp';
   return ASSET + 'default-batch.svg';
 }
 function cover(c) {
