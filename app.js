@@ -95,6 +95,21 @@ function prepare(data) {
   courses.forEach((c) => c.items.forEach((x) => { items.push(x); map[x.uid] = x; }));
   support = 'https://t.me/' + (settings.supportHandle || 'StudyOnyx');
   applyBrand();
+  syncSidebar();
+}
+
+/* keep the sidebar badges honest: real chapter counts from the live catalog */
+function syncSidebar() {
+  document.querySelectorAll('.batch-nav a').forEach((a) => {
+    const m = /^#course\/([^/]+)/.exec(a.getAttribute('href') || '');
+    if (!m) return;
+    const c = course(m[1]);
+    if (!c) return;
+    const b = a.querySelector('b');
+    if (b) b.textContent = String(c.chapters.length).padStart(2, '0');
+  });
+  const mine = document.querySelector('nav a[data-nav="batches"] b');
+  if (mine) mine.textContent = String(courses.length).padStart(2, '0');
 }
 
 function applyBrand() {
@@ -415,10 +430,23 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   $('#closePlayer').onclick = closePlayer;
   $('#personalNote').oninput = (e) => { state.notes[x.uid] = e.target.value; persist(); };
 
+  let blobMode = false;
   const load = async () => {
     const host = $('#pdfHost');
-    const bar = $('#pdfBar');
-    const msg = $('#pdfMsg');
+    if (!host) return;
+    if (!blobMode) {
+      // first try: let the browser's PDF viewer stream it straight from our proxy
+      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="/api/media?id=${encodeURIComponent(f.i)}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
+      const st = $('#mediaStatus');
+      if (st) st.textContent = 'Streaming PDF…';
+      const full = $('#pdfFull');
+      if (full) full.href = '/api/media?id=' + encodeURIComponent(f.i);
+      const dl = $('#pdfDl');
+      if (dl) dl.href = LIVE + f.i;
+      cleanup = () => {};
+      return;
+    }
+    // fallback: pull the whole file and show it as a local blob
     host.innerHTML = '<div class="loader"><span class="spinner"></span><p id="pdfMsg">Loading notes…</p><div class="pdf-progress"><i id="pdfBar"></i></div></div>';
     try {
       const res = await fetch('/api/media?id=' + encodeURIComponent(f.i));
@@ -459,7 +487,7 @@ async function openPlayer(uid, k = 'videos', index = 0) {
       if (st) st.textContent = 'PDF could not load.';
     }
   };
-  $('#retryPdf').onclick = load;
+  $('#retryPdf').onclick = () => { blobMode = true; load(); };
   const origClose = closePlayer;
   cleanup = () => {};
   load();
