@@ -1,0 +1,674 @@
+/* Ascend Onyx — original layout, repaired plumbing
+   ---------------------------------------------------
+   Data      : /api/data        (Vercel KV, decrypted live)
+   Video     : direct file server (range, fast start)
+   PDF       : /api/media?id=   (same-origin proxy -> blob)
+   Test      : /api/media?quiz= (quiz JSON built server side)
+   Design    : same markup + classes as the original Ascend site
+*/
+const ASSET = 'https://cdn.jsdelivr.net/gh/himanshu75919-coder/ascend-assets@main/';
+const LIVE = 'https://fs1icy-violet-46552000-43c2065b6d0c.herokuapp.com/dl/';
+const STORE = 'ascend_workspace_v2';
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let settings = {};
+let courses = [];
+let items = [];
+const map = {};
+let support = 'https://t.me/StudyOnyx';
+
+const labels = { videos: 'Lectures', pdfs: 'PDFs & Notes', tests: 'Quizzes & Tests' };
+const symbols = { videos: '▶', pdfs: '▤', tests: '✓' };
+
+let state = { saved: {}, notes: {}, positions: {}, gate: {} };
+let page = 'dashboard';
+let activeCourse = null;
+let chapter = '';
+let kind = '';
+let query = '';
+let limit = 36;
+let cleanup = () => {};
+
+/* ---------------- helpers ---------------- */
+function loadStore() {
+  try {
+    const raw = localStorage.getItem(STORE);
+    if (raw) state = Object.assign(state, JSON.parse(raw));
+  } catch (e) {}
+}
+function persist() {
+  try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {}
+}
+const toast = (text) => {
+  const t = $('#toast');
+  if (!t) return;
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+};
+const course = (id) => courses.find((c) => c.id === id);
+const cname = (c) => (!c ? '' : c.id === 'g' && c.name === 'General Knowledge' ? 'GK 5.0 · General Knowledge' : c.name);
+const path = (c, ch = '', type = '') => '#course/' + c.id + (ch ? '/' + encodeURIComponent(ch) : '') + (type ? '/' + type : '');
+const belongs = (item, parent) => !parent || item.chapter === parent || (item.chapter || '').startsWith(parent + ' / ');
+function empty(t = 'Nothing here yet.', d = 'Try a different chapter or search.') {
+  return `<div class="empty"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`;
+}
+function bytes(n) {
+  if (!n) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) { v = v / 1024; i++; }
+  return (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ' + u[i];
+}
+function dl(x, k, i = 0, label = 'Download') {
+  const f = x[k][i];
+  return `<a class="download-link" href="${esc(LIVE + f.i)}" download target="_blank" rel="noopener noreferrer">↓ ${label}</a>`;
+}
+
+/* ---------------- data ---------------- */
+function prepare(data) {
+  settings = data.settings || {};
+  courses = (data.courses || []).map((c) => {
+    const items2 = (c.items || []).map((x) => {
+      const copy = Object.assign({}, x);
+      copy.uid = c.id + ':' + x.id;
+      copy.subject = c.id;
+      copy.chapter = x.chapter || 'General';
+      copy.videos = x.videos || [];
+      copy.pdfs = x.pdfs || [];
+      copy.tests = x.tests || [];
+      return copy;
+    });
+    const out = Object.assign({}, c, { items: items2 });
+    out.chapters = (c.chapters && c.chapters.length) ? c.chapters : [...new Set(items2.map((x) => x.chapter))];
+    out.videos = items2.reduce((n, x) => n + x.videos.length, 0);
+    out.pdfs = items2.reduce((n, x) => n + x.pdfs.length, 0);
+    out.tests = items2.reduce((n, x) => n + x.tests.length, 0);
+    return out;
+  });
+  items = [];
+  Object.keys(map).forEach((k) => delete map[k]);
+  courses.forEach((c) => c.items.forEach((x) => { items.push(x); map[x.uid] = x; }));
+  support = 'https://t.me/' + (settings.supportHandle || 'StudyOnyx');
+  applyBrand();
+}
+
+function applyBrand() {
+  if (settings.siteName) document.title = settings.siteName + ' · Study, without the wait.';
+  const dev = document.querySelectorAll('[data-developer]');
+  dev.forEach((n) => { n.textContent = settings.developer || n.textContent; });
+  const sup = document.querySelectorAll('[data-support]');
+  sup.forEach((n) => { n.href = support; });
+  if (settings.accent) document.documentElement.style.setProperty('--accent', settings.accent);
+  if (settings.background) document.documentElement.style.setProperty('--bg', settings.background);
+}
+
+/* ---------------- cover ---------------- */
+function coverSrc(c) {
+  if (c.cover) return c.cover;
+  if (['g', 'r', 'e', 'm'].includes(c.id)) return ASSET + 'batch-' + c.id + '.webp';
+  if (c.id === 'nirman-2026') return ASSET + 'batch-nirman.webp';
+  return ASSET + 'default-batch.svg';
+}
+function cover(c) {
+  const desc = c.description || ({
+    g: 'History, polity, economics and beyond.',
+    r: 'Think clearly. Solve with confidence.',
+    e: 'Grammar, vocabulary and comprehension.',
+    m: 'Concepts, calculations and smarter methods.',
+  }[c.id] || 'Your next chapter starts here.');
+  return `<a class="course-card" href="${path(c)}">
+    <img src="${esc(coverSrc(c))}" alt="${esc(cname(c))} batch thumbnail" width="1376" height="768" loading="lazy">
+    <div class="course-card-content">
+      <small>${c.chapters.length} CHAPTER FOLDERS · STUDY COLLECTION</small>
+      <h3>${esc(cname(c))}</h3>
+      <p>${esc(desc)}</p>
+      <div class="course-counts"><span>▶ ${c.videos} lectures</span><span>▤ ${c.pdfs} PDFs</span><span>✓ ${c.tests} practice files</span></div>
+      <div class="course-bottom"><span>Enter your batch</span><span>Explore chapters ↗</span></div>
+    </div>
+  </a>`;
+}
+
+function heading(title, text) {
+  return `<div class="page-head"><div><span class="eyebrow">ASCEND ONYX / YOUR STUDY SPACE</span><h1>${esc(title)}</h1><p>${esc(text)}</p></div><span class="tag">✦ Powered by ${esc(settings.developer || 'Ascend')}</span></div>`;
+}
+
+/* ---------------- pages ---------------- */
+function home() {
+  return `<section class="hero">
+    <div>
+      <span class="eyebrow"><span class="live-dot"></span> ${esc(settings.heroEyebrow || 'LESS WAITING. MORE LEARNING.')}</span>
+      <h1>${esc(settings.heroTitle || 'Your entire batch. One clear space.')}</h1>
+      <p>${esc(settings.heroText || 'Lectures, PDFs and instant practice, arranged chapter by chapter.')}</p>
+      <a class="primary" href="#batches">Explore my batches ↗</a>
+    </div>
+    <div class="orb-art" aria-hidden="true"><i class="orb-ring"></i><i class="orb-ring second"></i><div class="orb-core">a↗</div><span class="floating-token">▤</span><span class="floating-token bottom">▶</span></div>
+  </section>
+  <div class="section-head"><h2>${esc(settings.batchHeading || 'Pick your next chapter.')}</h2><a href="#batches">All batches ↗</a></div>
+  <div class="course-grid">${courses.map(cover).join('')}</div>
+  <div class="support-banner">
+    <div><span class="eyebrow">YOU'RE NOT ON YOUR OWN</span><h3>A file not opening? We're here.</h3><p>Send the batch, chapter and lecture name to our support.</p></div>
+    <a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Talk to @${esc(settings.supportHandle || 'StudyOnyx')} ↗</a>
+  </div>`;
+}
+
+function folderPage() {
+  const c = activeCourse;
+  if (!c) return empty('Batch not found.', 'Go back and pick a batch.');
+  const selected = c.items.filter((x) => belongs(x, chapter));
+  const count = (k) => selected.reduce((n, x) => n + x[k].length, 0);
+  const parts = chapter ? chapter.split(' / ') : [];
+  const leaf = c.chapters.includes(chapter);
+  const crumbs = parts.map((part, i) => ` / <a href="${path(c, parts.slice(0, i + 1).join(' / '))}">${esc(part)}</a>`).join('');
+  const sub = `${count('videos')} lectures · ${count('pdfs')} PDFs · ${count('tests')} practice files`;
+  const title = kind ? labels[kind] : parts.length ? parts[parts.length - 1] : cname(c);
+  return `<div class="crumbs"><a href="#batches">My batches</a> / <a href="${path(c)}">${esc(cname(c))}</a>${crumbs}${kind ? ' / ' + labels[kind] : ''}</div>
+    ${heading(title, sub)}
+    <div class="toolbar">
+      <span class="count">${!chapter ? 'CHAPTER DIRECTORY' : kind ? 'ORIGINAL COURSE SEQUENCE' : leaf ? 'CHAPTER CONTENTS' : 'TOPIC DIRECTORY'}</span>
+      <input id="listSearch" value="${esc(query)}" placeholder="Search in this folder…" aria-label="Search this folder">
+    </div>
+    ${kind ? `<div class="tabs">${Object.keys(labels).filter((k) => c.id !== 'nirman-2026' || count(k)).map((k) => `<a class="${kind === k ? 'active' : ''}" href="${path(c, chapter, k)}">${symbols[k]} ${labels[k]}</a>`).join('')}</div>` : ''}
+    <div id="folderResults">${folderResults()}</div>`;
+}
+
+function folderResults() {
+  const c = activeCourse;
+  const q = query.toLowerCase();
+  if (!chapter || !c.chapters.includes(chapter)) {
+    const prefix = chapter ? chapter + ' / ' : '';
+    const folders = [...new Set(c.chapters.filter((ch) => ch.startsWith(prefix)).map((ch) => prefix + ch.slice(prefix.length).split(' / ')[0]))]
+      .filter((ch) => !q || ch.toLowerCase().includes(q) || c.items.some((x) => belongs(x, ch) && (x.title + ' ' + x.chapter).toLowerCase().includes(q)));
+    return `<div class="folder-grid">${folders.map((ch) => {
+      const rows = c.items.filter((x) => belongs(x, ch));
+      const children = c.chapters.filter((x) => x.startsWith(ch + ' / ')).length;
+      return `<a class="folder" href="${path(c, ch)}">
+        <span class="folder-icon">📂</span>
+        <h3>${esc(ch.slice(prefix.length))}</h3>
+        <p>${children ? children + ' topic folders · ' : ''}${rows.length} learning items</p>
+        <span class="count">▶ ${rows.reduce((n, x) => n + x.videos.length, 0)} &nbsp; ▤ ${rows.reduce((n, x) => n + x.pdfs.length, 0)} &nbsp; ✓ ${rows.reduce((n, x) => n + x.tests.length, 0)} &nbsp; ↗</span>
+      </a>`;
+    }).join('')}</div>${folders.length ? '' : empty('No matching chapter.')}`;
+  }
+
+  const rows = c.items.filter((x) => belongs(x, chapter) && (!q || x.title.toLowerCase().includes(q)));
+  if (!kind && !q) {
+    return `<div class="folder-grid">${Object.keys(labels).filter((k) => c.id !== 'nirman-2026' || rows.some((x) => x[k].length)).map((k) => `
+      <a class="folder" href="${path(c, chapter, k)}">
+        <span class="folder-icon">${k === 'videos' ? '🎬' : k === 'pdfs' ? '📑' : '🧩'}</span>
+        <h3>${labels[k]}</h3>
+        <p>${k === 'videos' ? 'Watch chapter-wise lessons.' : k === 'pdfs' ? 'Read online or save offline.' : 'Instant questions. Your own pace.'}</p>
+        <span class="count">${rows.reduce((n, x) => n + x[k].length, 0)} files · Open folder ↗</span>
+      </a>`).join('')}</div>`;
+  }
+  const filtered = rows.filter((x) => !kind || x[kind].length);
+  return `<p class="count">${filtered.length} learning items · ${esc(chapter)}</p>
+    <div class="lesson-list">${filtered.map((x, i) => row(x, i, kind || 'all')).join('')}</div>
+    ${filtered.length ? '' : empty('No files in this folder.', 'This chapter does not contain this resource type, or your search has no matches.')}`;
+}
+
+function row(x, i, type = 'all') {
+  const saved = !!state.saved[x.uid];
+  return `<article class="lesson-row">
+    <span class="row-number">${String(i + 1).padStart(2, '0')}</span>
+    <div class="lesson-body">
+      <h3>${esc(x.title)}</h3>
+      <small>${esc(cname(course(x.subject)))} · ${esc(x.chapter)}</small>
+      ${actions(x, type)}
+    </div>
+    <button class="bookmark ${saved ? 'saved' : ''}" data-save="${x.uid}" aria-label="${saved ? 'Unsave' : 'Save'} lesson">${saved ? '★' : '☆'}</button>
+  </article>`;
+}
+
+function actions(x, type = 'all') {
+  return `<div class="resource-actions">${['videos', 'pdfs', 'tests'].filter((k) => type === 'all' || k === type).map((k) => x[k].map((f, i) => `
+    <button data-open="${x.uid}" data-kind="${k}" data-index="${i}">${symbols[k]} ${k === 'videos' ? 'Play lecture' : k === 'pdfs' ? 'Read PDF' : 'Start quiz'}${x[k].length > 1 ? ' ' + (i + 1) : ''}</button>
+    ${dl(x, k, i, k === 'videos' ? 'Video' : k === 'pdfs' ? 'PDF' : 'Quiz')}`).join('')).join('')}</div>`;
+}
+
+function libraryResults() {
+  const q = query.toLowerCase();
+  if (page === 'saved' || page === 'search') {
+    const rows = items.filter((x) => (page !== 'saved' || state.saved[x.uid]) && (!q || (x.title + ' ' + x.chapter + ' ' + cname(course(x.subject))).toLowerCase().includes(q)));
+    return `<p class="count">${rows.length} matching lessons</p>
+      <div class="lesson-list">${rows.slice(0, limit).map((x, i) => row(x, i)).join('')}</div>
+      ${rows.length ? '' : empty('No matching lessons.')}
+      ${rows.length > limit ? '<button id="loadMore" class="load-more">Show more lessons</button>' : ''}`;
+  }
+  const k = page === 'tests' ? 'tests' : 'pdfs';
+  const list = [];
+  items.forEach((x) => {
+    if (q && !(x.title + ' ' + x.chapter + ' ' + cname(course(x.subject))).toLowerCase().includes(q)) return;
+    x[k].forEach((f, i) => list.push({ x, f, i }));
+  });
+  return `<p class="count">${list.length} ${labels[k].toLowerCase()} in your library</p>
+    <div class="resource-grid">${list.slice(0, limit).map(({ x, f, i }) => `
+      <article class="resource-card">
+        <small>${esc(cname(course(x.subject)))} / ${esc(x.chapter)}</small>
+        <h3>${esc(x.title)}${x[k].length > 1 ? ' · ' + (i + 1) : ''}</h3>
+        <div class="resource-actions">
+          <button data-open="${x.uid}" data-kind="${k}" data-index="${i}">${k === 'pdfs' ? 'Read PDF ↗' : 'Start quiz ↗'}</button>
+          ${dl(x, k, i)}
+        </div>
+      </article>`).join('')}</div>
+    ${list.length > limit ? '<button id="loadMore" class="load-more">Show more files</button>' : ''}`;
+}
+
+function render() {
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
+  let html = '';
+  if (page === 'dashboard') html = home();
+  else if (page === 'batches') html = heading(settings.batchPageTitle || 'Your batches. Your next level.', 'Choose your subject, open a chapter and start studying.') + `<div class="course-grid">${courses.map(cover).join('')}</div>`;
+  else if (page === 'course') html = folderPage();
+  else {
+    const t = page === 'notes' ? 'Your PDF library.' : page === 'tests' ? 'Practice, without the wait.' : page === 'saved' ? 'Saved for your next session.' : 'Find your next lesson.';
+    const d = page === 'tests' ? 'Original questions in a lightweight, built-in practice player.' : 'All material stays connected to its original batch and chapter.';
+    html = heading(t, d) + `<div class="toolbar"><span class="count">SEARCH YOUR MATERIAL</span><input id="listSearch" value="${esc(query)}" placeholder="Search titles or chapters…" aria-label="Search files"></div><div id="libraryResults">${libraryResults()}</div>`;
+  }
+  $('#main').innerHTML = html;
+  const input = $('#listSearch');
+  if (input) {
+    input.oninput = (e) => {
+      query = e.target.value;
+      limit = 36;
+      const box = page === 'course' ? $('#folderResults') : $('#libraryResults');
+      if (box) box.innerHTML = page === 'course' ? folderResults() : libraryResults();
+      bindLoadMore();
+    };
+  }
+  bindLoadMore();
+  bindActions();
+  const side = $('#sidebar');
+  if (side) side.classList.remove('open');
+  const shade = $('#shade');
+  if (shade) shade.hidden = true;
+}
+
+function bindLoadMore() {
+  const more = $('#loadMore');
+  if (more) more.onclick = () => { limit += 36; render(); };
+}
+function bindActions() {
+  document.querySelectorAll('[data-open]').forEach((b) => {
+    b.onclick = () => openPlayer(b.dataset.open, b.dataset.kind, Number(b.dataset.index || 0));
+  });
+  document.querySelectorAll('[data-save]').forEach((b) => {
+    b.onclick = () => {
+      const uid = b.dataset.save;
+      if (state.saved[uid]) delete state.saved[uid]; else state.saved[uid] = 1;
+      persist();
+      toast(state.saved[uid] ? 'Saved to your lessons' : 'Removed from saved');
+      render();
+    };
+  });
+}
+
+/* ---------------- router ---------------- */
+function navigate() {
+  const a = location.hash.slice(1).split('/');
+  page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search'].includes(a[0]) ? a[0] : 'dashboard';
+  activeCourse = course(a[1]);
+  try { chapter = decodeURIComponent(a[2] || ''); } catch (e) { chapter = ''; }
+  if (chapter && !(activeCourse && activeCourse.chapters.some((ch) => ch === chapter || ch.startsWith(chapter + ' / ')))) chapter = '';
+  kind = Object.keys(labels).includes(a[3]) && activeCourse && activeCourse.chapters.includes(chapter) ? a[3] : '';
+  const qs = a[0] === 'search' ? decodeURIComponent(a.slice(1).join('/') || '') : '';
+  if (a[0] === 'search') query = qs;
+  else if (page !== 'course') query = '';
+  limit = 36;
+  render();
+  window.scrollTo(0, 0);
+}
+
+/* ---------------- player ---------------- */
+function closePlayer() {
+  cleanup();
+  cleanup = () => {};
+  const dlg = $('#player');
+  if (dlg && dlg.open) dlg.close();
+  const pc = $('#playerContent');
+  if (pc) pc.replaceChildren();
+}
+
+function playerShell(x, bodyHtml, statusText, toolsHtml, extraHtml) {
+  return `<div class="player-head">
+      <div><small>${esc(cname(course(x.subject)).toUpperCase())} / ${esc(x.chapter.toUpperCase())}</small><h2>${esc(x.title)}</h2></div>
+      <button id="closePlayer" aria-label="Close lesson">✕</button>
+    </div>
+    <div class="player-media" id="playerMedia">${bodyHtml}</div>
+    <div class="player-status" id="mediaStatus" role="status">${statusText}</div>
+    <div class="player-tools" id="playerTools">${toolsHtml}</div>
+    ${extraHtml || ''}`;
+}
+
+async function openPlayer(uid, k = 'videos', index = 0) {
+  const x = map[uid];
+  if (!x) return;
+  if (!x[k] || !x[k].length) k = x.videos.length ? 'videos' : x.pdfs.length ? 'pdfs' : 'tests';
+  const f = x[k][index] || x[k][0];
+  if (!f) return;
+  cleanup();
+  const related = `<div class="player-related"><h3>Everything for this lesson</h3>${actions(x)}<label class="note-label" for="personalNote">Personal notes · saved only in this browser</label><textarea id="personalNote" placeholder="Write a quick note…">${esc(state.notes[x.uid] || '')}</textarea></div>`;
+  const dlg = $('#player');
+
+  if (k === 'videos') {
+    $('#playerContent').innerHTML = playerShell(x,
+      '<video id="lectureVideo" controls playsinline preload="auto"></video>',
+      'Connecting to the lecture…',
+      `<a class="download-link" href="${esc(LIVE + f.i)}" download>↓ Download video</a><button id="retryVideo">↻ Retry</button><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+      related);
+    if (!dlg.open) dlg.showModal();
+    $('#closePlayer').onclick = closePlayer;
+    $('#personalNote').oninput = (e) => { state.notes[x.uid] = e.target.value; persist(); };
+    const video = $('#lectureVideo');
+    const status = (s) => { const n = $('#mediaStatus'); if (n) n.textContent = s; };
+    const startAt = state.positions[uid] || 0;
+    video.src = LIVE + f.i;
+    video.onloadedmetadata = () => {
+      if (startAt && startAt < video.duration - 5) video.currentTime = startAt;
+    };
+    video.onplaying = () => status('Playing · original server');
+    video.onwaiting = () => { if (video.currentTime > 0) status('Buffering the next part of this lecture…'); };
+    video.onerror = () => status('Could not start this video. Tap Retry, or use Download.');
+    const save = () => { if (video.currentTime) { state.positions[uid] = video.currentTime; persist(); } };
+    video.ontimeupdate = () => { if (Date.now() - (save.t || 0) > 4000) { save.t = Date.now(); save(); } };
+    $('#retryVideo').onclick = () => { const t = video.currentTime || 0; video.src = LIVE + f.i; video.load(); video.currentTime = t; video.play().catch(() => {}); };
+    cleanup = () => { save(); video.pause(); video.removeAttribute('src'); video.load(); };
+    return;
+  }
+
+  if (k === 'tests') {
+    $('#playerContent').innerHTML = playerShell(x,
+      '<div class="quiz-host" id="quizHost"><div class="loader"><span class="spinner"></span><p>Building your test…</p></div></div>',
+      'Loading questions…',
+      `<a class="download-link" href="${esc(LIVE + f.i)}" download target="_blank" rel="noopener">↓ Original test file</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+      related);
+    if (!dlg.open) dlg.showModal();
+    $('#closePlayer').onclick = closePlayer;
+    $('#personalNote').oninput = (e) => { state.notes[x.uid] = e.target.value; persist(); };
+    try {
+      const res = await fetch('/api/media?quiz=' + encodeURIComponent(f.i));
+      if (!res.ok) throw new Error('test ' + res.status);
+      const quiz = await res.json();
+      const qs = (quiz.questions || []).filter((q) => (q.options || []).length);
+      if (!qs.length) throw new Error('no questions');
+      const st = $('#mediaStatus');
+      if (st) st.textContent = qs.length + ' questions · your pace';
+      runQuiz($('#quizHost'), qs, quiz.title || x.title);
+    } catch (e) {
+      const host = $('#quizHost');
+      if (host) host.innerHTML = `<div class="empty"><h3>Test not available</h3><p>${esc(e.message)}. Use the original test file button above.</p></div>`;
+    }
+    return;
+  }
+
+  /* pdf */
+  $('#playerContent').innerHTML = playerShell(x,
+    '<div class="pdf-host" id="pdfHost"><div class="loader"><span class="spinner"></span><p id="pdfMsg">Connecting to your notes…</p><div class="pdf-progress"><i id="pdfBar"></i></div></div></div>',
+    'Opening PDF…',
+    `<a class="download-link" id="pdfDl" href="${esc(LIVE + f.i)}" download target="_blank" rel="noopener">↓ Download PDF</a><button id="retryPdf">↻ Retry</button><a class="secondary" id="pdfFull" href="#" target="_blank">↗ Open full page</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+    related);
+  if (!dlg.open) dlg.showModal();
+  $('#closePlayer').onclick = closePlayer;
+  $('#personalNote').oninput = (e) => { state.notes[x.uid] = e.target.value; persist(); };
+
+  const load = async () => {
+    const host = $('#pdfHost');
+    const bar = $('#pdfBar');
+    const msg = $('#pdfMsg');
+    host.innerHTML = '<div class="loader"><span class="spinner"></span><p id="pdfMsg">Loading notes…</p><div class="pdf-progress"><i id="pdfBar"></i></div></div>';
+    try {
+      const res = await fetch('/api/media?id=' + encodeURIComponent(f.i));
+      if (!res.ok) throw new Error('server ' + res.status);
+      const total = Number(res.headers.get('content-length') || 0);
+      let blob;
+      const b2 = $('#pdfBar');
+      const m2 = $('#pdfMsg');
+      if (res.body && total) {
+        const reader = res.body.getReader();
+        const parts = [];
+        let got = 0;
+        for (;;) {
+          const step = await reader.read();
+          if (step.done) break;
+          parts.push(step.value);
+          got += step.value.length;
+          const p = Math.round((got / total) * 100);
+          if (b2) b2.style.width = p + '%';
+          if (m2) m2.textContent = 'Loading notes… ' + p + '% of ' + bytes(total);
+        }
+        blob = new Blob(parts, { type: 'application/pdf' });
+      } else {
+        blob = new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
+      }
+      const url = URL.createObjectURL(blob);
+      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${url}" allow="fullscreen"></iframe>`;
+      const dlBtn = $('#pdfDl');
+      if (dlBtn) { dlBtn.href = url; dlBtn.setAttribute('download', (x.title || 'notes') + '.pdf'); }
+      const full = $('#pdfFull');
+      if (full) full.href = url;
+      const st = $('#mediaStatus');
+      if (st) st.textContent = 'Ready · PDF reader (' + bytes(blob.size) + ')';
+      cleanup = () => { URL.revokeObjectURL(url); };
+    } catch (e) {
+      host.innerHTML = `<div class="empty"><h3>PDF not loaded</h3><p>${esc(e.message)}. Tap Retry or download the file.</p></div>`;
+      const st = $('#mediaStatus');
+      if (st) st.textContent = 'PDF could not load.';
+    }
+  };
+  $('#retryPdf').onclick = load;
+  const origClose = closePlayer;
+  cleanup = () => {};
+  load();
+  $('#closePlayer').onclick = () => { try { cleanup(); } catch (e) {} origClose(); };
+}
+
+/* ---------------- quiz runner ---------------- */
+function runQuiz(host, qs, title) {
+  const answers = {};
+  let at = 0;
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const t = Math.floor((Date.now() - started) / 1000);
+    const el = host.querySelector('#qzTimer');
+    if (el) el.textContent = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+  }, 1000);
+
+  function paint() {
+    const q = qs[at];
+    const picked = answers[at] || [];
+    host.innerHTML = `
+      <div class="qz-wrap">
+        <div class="qz-top">
+          <span class="count">Q${at + 1} / ${qs.length}</span>
+          <div class="qz-bar"><i style="width:${Math.round(((at + 1) / qs.length) * 100)}%"></i></div>
+          <span class="qz-timer" id="qzTimer">00:00</span>
+        </div>
+        <div class="qz-card">
+          <div class="qz-meta">
+            <span>${esc(q.section || 'Section')}</span>
+            <span>+${q.marks || 1}${q.negative ? ' / -' + q.negative : ''}</span>
+            ${(q.correct || []).length > 1 ? '<span>Multiple correct</span>' : ''}
+          </div>
+          <div class="qz-text">${q.html || ''}</div>
+          ${(q.options || []).map((o, i) => `<button class="qz-opt${picked.indexOf(i) >= 0 ? ' sel' : ''}" data-i="${i}"><span class="qz-k">${String.fromCharCode(65 + i)}</span><span>${o}</span></button>`).join('')}
+        </div>
+        <div class="qz-foot">
+          <button class="secondary" id="qzPrev" ${at === 0 ? 'disabled' : ''}>← Back</button>
+          <button class="primary" id="qzNext">${at === qs.length - 1 ? 'Submit test ↗' : 'Next →'}</button>
+        </div>
+      </div>`;
+    host.querySelectorAll('.qz-opt').forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.i);
+        const multi = (q.correct || []).length > 1;
+        let cur = answers[at] || [];
+        if (multi) cur = cur.indexOf(i) >= 0 ? cur.filter((v) => v !== i) : cur.concat([i]);
+        else cur = [i];
+        answers[at] = cur;
+        paint();
+      };
+    });
+    host.querySelector('#qzPrev').onclick = () => { if (at > 0) { at--; paint(); } };
+    host.querySelector('#qzNext').onclick = () => {
+      if (at < qs.length - 1) { at++; paint(); } else submit();
+    };
+    if (window.MathJax && window.MathJax.typesetPromise) window.MathJax.typesetPromise([host]).catch(() => {});
+  }
+
+  function submit() {
+    clearInterval(timer);
+    let score = 0;
+    let totalMarks = 0;
+    let correct = 0;
+    qs.forEach((q, i) => {
+      const marks = Number(q.marks || 1);
+      totalMarks += marks;
+      const want = (q.correct || []).slice().sort().join(',');
+      const got = (answers[i] || []).slice().sort().join(',');
+      if (want && want === got) { score += marks; correct++; }
+      else if (q.negative && (answers[i] || []).length) score -= Number(q.negative);
+    });
+    score = Math.max(0, Math.round(score * 100) / 100);
+    const percent = totalMarks ? Math.round((score / totalMarks) * 100) : 0;
+    const ts = Math.floor((Date.now() - started) / 1000);
+    const st = $('#mediaStatus');
+    if (st) st.textContent = 'Score ' + score + ' / ' + totalMarks + ' · ' + percent + '%';
+    host.innerHTML = `
+      <div class="qz-wrap">
+        <div class="qz-card qz-result">
+          <div class="qz-score">${score}<small> / ${totalMarks}</small></div>
+          <p>${correct} of ${qs.length} correct · ${percent}% · ${Math.floor(ts / 60)}m ${ts % 60}s</p>
+          <div class="qz-bar big"><i style="width:${percent}%"></i></div>
+        </div>
+        <div class="section-head"><h2>Review</h2><span>${qs.length} questions</span></div>
+        <div class="qz-review">
+          ${qs.map((q, i) => {
+            const mine = answers[i] || [];
+            const want = q.correct || [];
+            const verdict = mine.length ? (want.slice().sort().join(',') === mine.slice().sort().join(',') ? 'Correct' : 'Wrong') : 'Skipped';
+            return `<div class="qz-card">
+              <div class="qz-meta"><span>Q${i + 1}</span><span>${verdict}</span></div>
+              <div class="qz-text">${q.html || ''}</div>
+              ${(q.options || []).map((o, k) => {
+                const cls = want.indexOf(k) >= 0 ? ' ok' : (mine.indexOf(k) >= 0 ? ' bad' : '');
+                return `<div class="qz-opt${cls}"><span class="qz-k">${String.fromCharCode(65 + k)}</span><span>${o}</span></div>`;
+              }).join('')}
+              ${q.explanation ? `<div class="qz-expl">${q.explanation}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="qz-foot"><button class="secondary" id="qzAgain">↻ Try again</button><button class="primary" id="qzDone">Done ✕</button></div>
+      </div>`;
+    host.querySelector('#qzAgain').onclick = () => { closePlayer(); openPlayer(curUid, 'tests', curIndex); };
+    host.querySelector('#qzDone').onclick = closePlayer;
+    if (window.MathJax && window.MathJax.typesetPromise) window.MathJax.typesetPromise([host]).catch(() => {});
+  }
+
+  paint();
+}
+
+let curUid = '';
+let curIndex = 0;
+
+/* ---------------- gate ---------------- */
+function gateDone() {
+  return !!(state.gate && (state.gate.skip || state.gate.both));
+}
+function gateUI() {
+  const gate = $('#joinGate');
+  if (!gate) return;
+  if (gateDone()) return;
+  if (!gate.open) gate.showModal();
+  const one = $('#joinOne');
+  const two = $('#joinTwo');
+  const unlock = $('#unlock');
+  const count = $('#gateCount');
+  const prog = $('#gateProgress');
+  const note = $('#gateNote');
+  const skip = $('#gateSkip');
+  const opened = { one: false, two: false };
+  const paint = () => {
+    const n = (opened.one ? 1 : 0) + (opened.two ? 1 : 0);
+    if (count) count.textContent = n + ' / 2 opened';
+    if (prog) prog.style.width = (n / 2) * 100 + '%';
+    if (one) one.classList.toggle('done', opened.one);
+    if (two) two.classList.toggle('done', opened.two);
+    if (unlock) unlock.disabled = n < 2;
+    if (note) note.textContent = n < 2 ? 'Start with channel 1. Both links must be opened.' : 'Both opened. You can enter now.';
+  };
+  if (one) one.onclick = () => { opened.one = true; paint(); };
+  if (two) two.onclick = () => { opened.two = true; paint(); };
+  if (unlock) unlock.onclick = () => {
+    state.gate.both = 1; persist();
+    try { gate.close(); } catch (e) {}
+  };
+  if (skip) skip.onclick = () => {
+    state.gate.skip = 1; persist();
+    try { gate.close(); } catch (e) {}
+  };
+  paint();
+}
+
+/* ---------------- boot ---------------- */
+function bindChrome() {
+  const menu = $('#menu');
+  const shade = $('#shade');
+  const side = $('#sidebar');
+  if (menu && side) menu.onclick = () => { side.classList.add('open'); if (shade) shade.hidden = false; };
+  if (shade) shade.onclick = () => { side.classList.remove('open'); shade.hidden = true; };
+  const form = $('#searchForm');
+  const input = $('#globalSearch');
+  if (form) {
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const q = (input && input.value || '').trim();
+      location.hash = '#search/' + encodeURIComponent(q);
+    };
+  }
+  const player = $('#player');
+  if (player) {
+    player.addEventListener('cancel', (e) => { e.preventDefault(); closePlayer(); });
+    player.addEventListener('click', (e) => {
+      if (e.target === player) {
+        const r = player.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closePlayer();
+      }
+    });
+  }
+  window.addEventListener('hashchange', navigate);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('#player') && $('#player').open) closePlayer();
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-open]');
+    if (b) {
+      curUid = b.dataset.open;
+      curIndex = Number(b.dataset.index || 0);
+    }
+  }, true);
+}
+
+async function boot() {
+  loadStore();
+  bindChrome();
+  try {
+    const res = await fetch('/api/data');
+    if (!res.ok) throw new Error('catalog ' + res.status);
+    const data = await res.json();
+    prepare(data);
+    const boot = $('#bootLine');
+    if (boot) boot.remove();
+    navigate();
+    gateUI();
+  } catch (e) {
+    const main = $('#main');
+    if (main) main.innerHTML = `<div class="empty"><h3>Content could not load</h3><p>${esc(e.message)} — please refresh.</p><p><button class="primary" onclick="location.reload()">Try again</button></p></div>`;
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
