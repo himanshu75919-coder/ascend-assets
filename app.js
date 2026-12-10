@@ -22,7 +22,9 @@ let support = 'https://t.me/StudyOnyx';
 const labels = { videos: 'Lectures', pdfs: 'PDFs & Notes', tests: 'Quizzes & Tests' };
 const symbols = { videos: '▶', pdfs: '▤', tests: '✓' };
 
-let state = { saved: {}, notes: {}, positions: {}, gate: {} };
+let state = { saved: {}, notes: {}, positions: {}, gate: {}, syncKey: '' };
+let addedMap = {};
+let lastSync = null;
 let page = 'dashboard';
 let activeCourse = null;
 let chapter = '';
@@ -94,6 +96,8 @@ function prepare(data) {
   Object.keys(map).forEach((k) => delete map[k]);
   courses.forEach((c) => c.items.forEach((x) => { items.push(x); map[x.uid] = x; }));
   support = 'https://t.me/' + (settings.supportHandle || 'StudyOnyx');
+  addedMap = data.addedAt || {};
+  lastSync = data.lastSync || null;
   applyBrand();
   syncSidebar();
 }
@@ -164,6 +168,7 @@ function home() {
     </div>
     <div class="orb-art" aria-hidden="true"><i class="orb-ring"></i><i class="orb-ring second"></i><div class="orb-core">a↗</div><span class="floating-token">▤</span><span class="floating-token bottom">▶</span></div>
   </section>
+  ${newStrip()}
   <div class="section-head"><h2>${esc(settings.batchHeading || 'Pick your next chapter.')}</h2><a href="#batches">All batches ↗</a></div>
   <div class="course-grid">${courses.map(cover).join('')}</div>
   <div class="support-banner">
@@ -227,12 +232,54 @@ function folderResults() {
     ${filtered.length ? '' : empty('No files in this folder.', 'This chapter does not contain this resource type, or your search has no matches.')}`;
 }
 
+/* ---------- daily class updates ---------- */
+function addedAt(x) {
+  return addedMap[x.uid] || addedMap[x.subject + ':' + x.id] || '';
+}
+function daysOld(x) {
+  const at = addedAt(x);
+  if (!at) return 9999;
+  return (Date.now() - new Date(at).getTime()) / 86400000;
+}
+const isNew = (x, d = 7) => daysOld(x) <= d;
+const isToday = (x) => daysOld(x) <= 0.75;
+function newBadge(x) {
+  if (isToday(x)) return '<span class="new-badge today">AAJ</span>';
+  if (isNew(x)) return '<span class="new-badge">NEW</span>';
+  return '';
+}
+function freshItems(days = 7) {
+  return items.filter((x) => isNew(x, days)).sort((a, b) => String(addedAt(b)).localeCompare(String(addedAt(a))));
+}
+function newStrip() {
+  const list = freshItems(7);
+  if (!list.length) return '';
+  const today = list.filter(isToday).length;
+  return `<section class="new-strip">
+    <div class="new-strip-head">
+      <div>
+        <span class="eyebrow"><span class="live-dot"></span> ROZ UPDATE HOTI HAI</span>
+        <h2>${today ? today + ' nayi class aaj' : list.length + ' nayi class is hafte'}</h2>
+      </div>
+      <a class="primary" href="#new">Sab dekho ↗</a>
+    </div>
+    <div class="new-list">
+      ${list.slice(0, 4).map((x) => `<a class="new-chip" href="${path(course(x.subject), x.chapter)}">
+        ${newBadge(x)}
+        <b>${esc(x.title)}</b>
+        <small>${esc(cname(course(x.subject)))} · ${esc(x.chapter)}</small>
+      </a>`).join('')}
+    </div>
+    <small class="new-stamp">${lastSync ? 'Last checked: ' + esc(String(lastSync).slice(0, 16).replace('T', ' ')) + ' UTC' : 'Auto-check daily'}</small>
+  </section>`;
+}
+
 function row(x, i, type = 'all') {
   const saved = !!state.saved[x.uid];
   return `<article class="lesson-row">
     <span class="row-number">${String(i + 1).padStart(2, '0')}</span>
     <div class="lesson-body">
-      <h3>${esc(x.title)}</h3>
+      <h3>${esc(x.title)} ${newBadge(x)}</h3>
       <small>${esc(cname(course(x.subject)))} · ${esc(x.chapter)}</small>
       ${actions(x, type)}
     </div>
@@ -278,6 +325,8 @@ function render() {
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   let html = '';
   if (page === 'dashboard') html = home();
+  else if (page === 'new') html = newPage();
+  else if (page === 'admin') html = adminPage();
   else if (page === 'batches') html = heading(settings.batchPageTitle || 'Your batches. Your next level.', 'Choose your subject, open a chapter and start studying.') + `<div class="course-grid">${courses.map(cover).join('')}</div>`;
   else if (page === 'course') html = folderPage();
   else {
@@ -298,6 +347,7 @@ function render() {
   }
   bindLoadMore();
   bindActions();
+  bindAdmin();
   const side = $('#sidebar');
   if (side) side.classList.remove('open');
   const shade = $('#shade');
@@ -323,10 +373,87 @@ function bindActions() {
   });
 }
 
+/* ---------------- new classes page ---------------- */
+function newPage() {
+  const list = freshItems(30);
+  const head = heading('Nayi classes.', 'Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.');
+  if (!list.length) return head + empty('Abhi koi nayi class nahi', 'Jab naya material aayega, yahan automatic aa jayega.');
+  return head + `<div class="toolbar"><span class="count">${list.length} NEW IN LAST 30 DAYS</span><a class="secondary" href="#batches">All batches ↗</a></div>
+    <div class="lesson-list">${list.map((x, i) => row(x, i)).join('')}</div>`;
+}
+
+/* ---------------- admin: add classes in seconds ---------------- */
+function adminPage() {
+  const opts = courses.map((c) => `<option value="${c.id}">${esc(cname(c))}</option>`).join('');
+  return `${heading('Update classes.', 'Naya lecture add karo — site turant update, koi redeploy nahi.')}
+  <form class="sync-form" id="syncForm">
+    <label>Secret key <input type="password" id="syncKey" value="${esc(state.syncKey || '')}" placeholder="sync secret" autocomplete="off"></label>
+    <div class="sync-grid">
+      <label>Batch <select id="syncBatch">${opts}</select></label>
+      <label>Chapter <input id="syncChapter" placeholder="Polity" required></label>
+    </div>
+    <label>Lecture title <input id="syncTitle" placeholder="Lecture-12 Fundamental Rights" required></label>
+    <label>Video link or id <input id="syncVideo" placeholder="https://.../dl/6b059bf9794678687ed52e61" ></label>
+    <div class="sync-grid">
+      <label>PDF ids (comma) <input id="syncPdfs" placeholder="6b0599c5..., 6b05a6d6..."></label>
+      <label>Test ids (comma) <input id="syncTests" placeholder="6b05a6c5..."></label>
+    </div>
+    <div class="sync-actions">
+      <button class="primary" type="submit">+ Add class</button>
+      <button class="secondary" type="button" id="syncStatus">Check status</button>
+      <button class="secondary" type="button" id="syncPull">Pull from source URL</button>
+    </div>
+    <output id="syncOut" class="sync-out"></output>
+  </form>`;
+}
+
+function syncCall(payload) {
+  const key = ($('#syncKey') || {}).value || state.syncKey || '';
+  state.syncKey = key; persist();
+  const out = $('#syncOut');
+  if (out) { out.textContent = 'Working…'; out.dataset.state = ''; }
+  return fetch('/api/sync?key=' + encodeURIComponent(key), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+    .then((r) => r.json())
+    .then((j) => {
+      if (out) {
+        out.textContent = JSON.stringify(j, null, 2);
+        out.dataset.state = j.ok ? 'ok' : 'err';
+      }
+      if (j.ok && payload.op !== 'status') setTimeout(() => location.reload(), 1200);
+      return j;
+    })
+    .catch((e) => {
+      if (out) { out.textContent = 'Error: ' + e.message; out.dataset.state = 'err'; }
+    });
+}
+
+function bindAdmin() {
+  const form = $('#syncForm');
+  if (!form) return;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    syncCall({
+      op: 'add',
+      batch: $('#syncBatch').value,
+      chapter: $('#syncChapter').value,
+      title: $('#syncTitle').value,
+      video: $('#syncVideo').value,
+      pdfs: $('#syncPdfs').value.split(',').map((v) => v.trim()).filter(Boolean),
+      tests: $('#syncTests').value.split(',').map((v) => v.trim()).filter(Boolean),
+    });
+  };
+  $('#syncStatus').onclick = () => syncCall({ op: 'status' });
+  $('#syncPull').onclick = () => syncCall({ op: 'pull' });
+}
+
 /* ---------------- router ---------------- */
 function navigate() {
   const a = location.hash.slice(1).split('/');
-  page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search'].includes(a[0]) ? a[0] : 'dashboard';
+  page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search', 'new', 'admin'].includes(a[0]) ? a[0] : 'dashboard';
   activeCourse = course(a[1]);
   try { chapter = decodeURIComponent(a[2] || ''); } catch (e) { chapter = ''; }
   if (chapter && !(activeCourse && activeCourse.chapters.some((ch) => ch === chapter || ch.startsWith(chapter + ' / ')))) chapter = '';
