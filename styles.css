@@ -63,3 +63,4 @@
   .quiz-host{max-height:64dvh}
   .qz-wrap{padding:12px}
 }
+.tg-skip{display:block;width:100%;margin:10px 0 0;background:none;border:0;color:var(--muted);font:inherit;font-size:12.5px;letter-spacing:.02em;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px 4px}
