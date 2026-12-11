@@ -25,7 +25,7 @@ let support = 'https://t.me/StudyOnyx';
 const labels = { videos: 'Lectures', pdfs: 'PDFs & Notes', tests: 'Quizzes & Tests' };
 const symbols = { videos: '▶', pdfs: '▤', tests: '✓' };
 
-let state = { saved: {}, notes: {}, positions: {}, gate: {}, syncKey: '' };
+let state = { saved: {}, notes: {}, positions: {}, gate: {}, syncKey: '', adminToken: '' };
 let addedMap = {};
 let lastSync = null;
 let page = 'dashboard';
@@ -386,9 +386,64 @@ function newPage() {
 }
 
 /* ---------------- admin: add classes in seconds ---------------- */
+
+/* ---------------- admin gate (owner only) ---------------- */
+function adminTokenPayload() {
+  const t = state.adminToken || '';
+  if (!t || t.indexOf('.') < 0) return null;
+  try {
+    const b = t.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const j = JSON.parse(atob(b));
+    return j && j.x && j.x > Date.now() ? j : null;
+  } catch (e) {
+    return null;
+  }
+}
+function adminLocked() {
+  return !adminTokenPayload();
+}
+
+function adminLockCard() {
+  return `${heading('Restricted area.', 'This control panel is private. Sign in to continue.')}
+  <form class="sync-form" id="adminLockForm">
+    <h2 style="margin:0;font-size:17px">🔒 Admin sign in</h2>
+    <small style="color:var(--muted)">Only the site owner can unlock these controls. Everything else on the site stays open for students.</small>
+    <div class="sync-grid">
+      <label>Email <input id="admEmail" type="email" autocomplete="username" placeholder="you@example.com" required></label>
+      <label>Password <input id="admPass" type="password" autocomplete="current-password" placeholder="your password" required></label>
+    </div>
+    <div class="sync-actions">
+      <button class="primary" type="submit">Unlock admin</button>
+    </div>
+    <output id="admOut" class="sync-out"></output>
+  </form>`;
+}
+
+function adminBar() {
+  const p = adminTokenPayload();
+  return `<div class="admin-bar">
+      <span>🔓 Signed in as <b>${esc(p ? p.e : '')}</b></span>
+      <span class="admin-bar-actions">
+        <a class="secondary" href="#admin" id="admPassToggle">Change password</a>
+        <a class="secondary" href="#" id="admLock">Lock panel</a>
+      </span>
+    </div>
+    <form class="sync-form" id="admPassForm" hidden>
+      <h2 style="margin:0;font-size:17px">Change admin password</h2>
+      <div class="sync-grid">
+        <label>Current password <input id="admCur" type="password" autocomplete="current-password"></label>
+        <label>New password <input id="admNew" type="password" autocomplete="new-password"></label>
+      </div>
+      <div class="sync-actions"><button class="primary" type="submit">Save new password</button></div>
+      <output id="admPassOut" class="sync-out"></output>
+    </form>`;
+}
+
 function adminPage() {
+  if (adminLocked()) return adminLockCard();
   const opts = courses.map((c) => `<option value="${c.id}">${esc(cname(c))}</option>`).join('');
-  return `${heading('Update classes.', 'Naya lecture add karo — site turant update, koi redeploy nahi.')}
+  return `${heading('Control panel.', 'Add classes, import official batches, manage everything — no redeploy needed.')}
+  ${adminBar()}
   <form class="sync-form" id="syncForm">
     <label>Secret key <input type="password" id="syncKey" value="${esc(state.syncKey || '')}" placeholder="sync secret" autocomplete="off"></label>
     <div class="sync-grid">
@@ -410,16 +465,16 @@ function adminPage() {
   </form>
 
   <form class="sync-form" id="officialForm">
-    <h2 style="margin:0;font-size:17px">Official site se auto update</h2>
-    <small style="color:var(--muted)">parmaracademy.in ka login yahin aapke browser me hota hai (official site server IPs block karti hai). Password sirf official site ko jaata hai — hamare server par save nahi hota. Sirf token aapke device me rehta hai.</small>
+    <h2 style="margin:0;font-size:17px">Auto update from the official site</h2>
+    <small style="color:var(--muted)">Sign in with a parmaracademy.in account. The login happens in your browser (the official site blocks server IPs). Your password goes only to the official site — it is never stored on our server. Media links are decrypted locally and played with HLS.</small>
     <div class="sync-grid">
-      <label>Official email / phone <input id="offEmail" autocomplete="username" placeholder="aapka login"></label>
+      <label>Official email / phone <input id="offEmail" autocomplete="username" placeholder="email or phone"></label>
       <label>Password <input id="offPass" type="password" autocomplete="current-password" placeholder="password"></label>
     </div>
     <div class="sync-actions">
-      <button class="primary" type="submit">Login &amp; batches laao</button>
-      <button class="secondary" type="button" id="offBatches">Mere batches</button>
-      <button class="secondary" type="button" id="offRefresh">Sab refresh karo</button>
+      <button class="primary" type="submit">Sign in &amp; load batches</button>
+      <button class="secondary" type="button" id="offBatches">My batches</button>
+      <button class="secondary" type="button" id="offRefresh">Refresh all</button>
       <button class="secondary" type="button" id="offStatus">Status</button>
     </div>
     <div id="offList" class="off-list"></div>
@@ -452,6 +507,63 @@ function syncCall(payload) {
 }
 
 function bindAdmin() {
+  const lockForm = $('#adminLockForm');
+  if (lockForm) {
+    lockForm.onsubmit = (e) => {
+      e.preventDefault();
+      const out = $('#admOut');
+      if (out) { out.textContent = 'Checking…'; out.dataset.state = ''; }
+      fetch('/api/official', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'adminLogin', email: $('#admEmail').value.trim(), password: $('#admPass').value }),
+      })
+        .then((r) => r.json())
+        .then((j) => {
+          if (!j.ok) throw new Error(j.error || 'login failed');
+          state.adminToken = j.token;
+          persist();
+          location.reload();
+        })
+        .catch((err) => {
+          if (out) { out.textContent = 'Error: ' + err.message; out.dataset.state = 'err'; }
+        });
+    };
+    return;
+  }
+
+  const lockBtn = $('#admLock');
+  if (lockBtn) {
+    lockBtn.onclick = (e) => {
+      e.preventDefault();
+      state.adminToken = '';
+      persist();
+      location.reload();
+    };
+  }
+  const passToggle = $('#admPassToggle');
+  if (passToggle) {
+    passToggle.onclick = (e) => {
+      e.preventDefault();
+      const f = $('#admPassForm');
+      if (f) f.hidden = !f.hidden;
+    };
+  }
+  const passForm = $('#admPassForm');
+  if (passForm) {
+    passForm.onsubmit = (e) => {
+      e.preventDefault();
+      officialCall({ op: 'adminPass', current: $('#admCur').value, next: $('#admNew').value }).then((j) => {
+        const out = $('#admPassOut');
+        if (out) {
+          out.textContent = j.ok ? 'Password changed. Next unlock will use the new one.' : 'Error: ' + (j.error || 'failed');
+          out.dataset.state = j.ok ? 'ok' : 'err';
+        }
+        if (j.ok) { $('#admCur').value = ''; $('#admNew').value = ''; }
+      });
+    };
+  }
+
   const form = $('#syncForm');
   if (!form) return;
   form.onsubmit = (e) => {
@@ -527,20 +639,35 @@ function offLog(msg, ok) {
   out.dataset.state = ok === undefined ? '' : ok ? 'ok' : 'err';
 }
 
+async function offRequest(path, opts) {
+  opts = opts || {};
+  const init = { method: opts.method || 'GET', headers: Object.assign({}, OFF_HEAD, opts.headers || {}) };
+  if (opts.form) {
+    const body = new URLSearchParams();
+    Object.keys(opts.form).forEach((k) => body.append(k, String(opts.form[k])));
+    init.body = body.toString();
+    init.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  }
+  try {
+    const r = await fetch(OFF_BASE + path, init);
+    const text = await r.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) { j = { raw: text.slice(0, 200) }; }
+    return { via: 'browser', http: r.status, json: j };
+  } catch (e) {
+    const res = await officialCall({ op: 'classx', path: path, method: init.method, form: opts.form || null, headers: opts.headers || {} });
+    if (res && res.ok && res.json) return { via: 'server', http: res.http, json: res.json };
+    throw new Error('network problem — your browser could not reach the API and the server relay failed too (' + (res && res.error ? res.error : e.message) + ')');
+  }
+}
+
 async function offLogin(email, password) {
-  if (!email || !password) throw new Error('email aur password dono chahiye');
-  const body = new URLSearchParams();
-  body.append('email', email);
-  body.append('password', password);
-  const r = await fetch(OFF_BASE + '/post/userLogin', {
-    method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, OFF_HEAD),
-    body: body.toString(),
-  });
-  const j = await r.json().catch(() => ({}));
+  if (!email || !password) throw new Error('email and password are both required');
+  const res = await offRequest('/post/userLogin', { method: 'POST', form: { email: email, password: password } });
+  const j = res.json || {};
   const d = j.data || {};
   const token = d.token || d.access_token || '';
-  if (!token) throw new Error((j.message || 'login fail') + ' (http ' + r.status + ')');
+  if (!token) throw new Error((j.message || 'login failed') + ' (http ' + res.http + ', via ' + res.via + ')');
   const session = { token: token, userId: String(d.userid || d.user_id || d.id || ''), name: d.name || email, at: Date.now() };
   offSaveSession(session);
   return session;
@@ -548,12 +675,11 @@ async function offLogin(email, password) {
 
 async function offGet(path) {
   const s = offSession();
-  if (!s || !s.token) throw new Error('pehle official login karo');
-  const r = await fetch(OFF_BASE + path, {
-    headers: Object.assign({ Authorization: s.token, 'User-ID': s.userId }, OFF_HEAD),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (j && j.status && Number(j.status) !== 200 && !j.data) throw new Error(j.message || 'http ' + r.status);
+  if (!s || !s.token) throw new Error('sign in to the official site first');
+  const res = await offRequest(path, { headers: { Authorization: s.token, 'User-ID': s.userId } });
+  const j = res.json || {};
+  if (j && j.status && Number(j.status) !== 200 && !j.data) throw new Error(j.message || 'http ' + res.http);
+  if (j && j.raw) throw new Error('unexpected reply from the official site');
   return j;
 }
 
@@ -846,11 +972,11 @@ function officialCall(payload) {
   return fetch('/api/official?key=' + encodeURIComponent(key), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(Object.assign({ auth: state.adminToken || '' }, payload)),
   })
     .then((r) => r.json())
     .then((j) => {
-      if (payload.op === 'status' || payload.op === 'saveBatch') return j;
+      if (payload.op === 'status' || payload.op === 'saveBatch' || payload.op === 'adminPass') return j;
       const out = $('#offOut');
       if (out) { out.textContent = JSON.stringify(j, null, 2); out.dataset.state = j.ok ? 'ok' : 'err'; }
       return j;

@@ -97,3 +97,9 @@
 .off-row small{font-size:11px;color:var(--muted)}
 .off-row button{flex:0 0 auto}
 .empty-note{font-size:12px;color:var(--muted);padding:8px 2px}
+
+/* admin gate bar */
+.admin-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:0 0 14px;padding:12px 16px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(150,238,214,.10),rgba(150,238,214,.02));font-size:13px;color:var(--muted)}
+.admin-bar b{color:var(--ink)}
+.admin-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
+.admin-bar-actions a{font-size:12px;padding:7px 12px}
