@@ -562,14 +562,37 @@ async function offBatches() {
   if (!s) throw new Error('pehle official login karo');
   const j = await offGet('/get/mycoursev2?userid=' + encodeURIComponent(s.userId));
   const arr = Array.isArray(j) ? j : j.data || [];
-  return (Array.isArray(arr) ? arr : [])
+  const rows = (Array.isArray(arr) ? arr : [])
     .map((b) => ({
       id: String(b.id || b.course_id || b.batch_id || ''),
       name: String(b.title || b.name || b.course_name || b.batch_name || 'Batch'),
       cover: String(b.image || b.thumbnail || b.image_url || b.course_image || ''),
       chapters: (b.chapters || b.folders || []).length || 0,
+      paid: '',
     }))
     .filter((b) => b.id);
+  if (rows.length) return rows;
+
+  /* mycoursev2 empty → read the purchases list instead */
+  const pj = await offGet('/get/get_all_purchasesv2?userid=' + encodeURIComponent(s.userId));
+  const prs = Array.isArray(pj) ? pj : pj.data || [];
+  const seen = {};
+  (Array.isArray(prs) ? prs : []).forEach((p) => {
+    if (!/course/i.test(String(p.itemtype || ''))) return;
+    const c = (p.coursedt || [])[0] || {};
+    const id = String(c.id || p.itemid || '');
+    if (!id || seen[id]) return;
+    seen[id] = 1;
+    const price = Number(p.price || p.amount || c.price || 0);
+    rows.push({
+      id: id,
+      name: String(c.course_name || c.title || 'Course ' + id),
+      cover: String(c.course_thumbnail || c.course_image || c.image || ''),
+      chapters: 0,
+      paid: price > 0 ? '₹' + price : '',
+    });
+  });
+  return rows;
 }
 
 function offKind(key, url) {
@@ -630,19 +653,138 @@ function offNormalize(records) {
   });
 }
 
+
+/* ---- ClassX media decryption (AES-128-CBC, cracked 10 Dec 2026) ---- */
+const OFF_KEY_BYTES = new Uint8Array([54,51,56,117,100,104,51,56,50,57,49,54,50,48,49,56]); /* "638udh3829162018" */
+let offKeyPromise = null;
+
+function offKey() {
+  if (!offKeyPromise) {
+    offKeyPromise = crypto.subtle.importKey('raw', OFF_KEY_BYTES, { name: 'AES-CBC' }, false, ['decrypt']);
+  }
+  return offKeyPromise;
+}
+
+async function offDecrypt(value) {
+  if (!value || typeof value !== 'string') return '';
+  if (value.indexOf(':') < 0) return /^https?:\/\//i.test(value) ? value : '';
+  const parts = value.split(':');
+  try {
+    const ct = Uint8Array.from(atob(parts[0]), (c) => c.charCodeAt(0));
+    const iv = Uint8Array.from(atob(parts[1]), (c) => c.charCodeAt(0));
+    if (iv.length !== 16 || !ct.length) return '';
+    const out = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: iv }, await offKey(), ct);
+    return new TextDecoder().decode(out).replace(/[\u0000-\u001f]/g, '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+/* ---- HLS playback (official batches are .m3u8) ---- */
+function loadHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (window.__hlsLoading) return window.__hlsLoading;
+  window.__hlsLoading = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+    s.onload = () => resolve(window.Hls);
+    s.onerror = () => reject(new Error('hls.js load failed'));
+    document.head.appendChild(s);
+  });
+  return window.__hlsLoading;
+}
+
+function isHls(url) {
+  return /\.m3u8(\?|$)/i.test(String(url || ''));
+}
+
+async function attachVideo(video, src) {
+  if (video.__hls) { try { video.__hls.destroy(); } catch (e) {} video.__hls = null; }
+  if (!isHls(src)) {
+    video.src = src;
+    video.play().catch(() => {});
+    return 'direct';
+  }
+  try {
+    const Hls = await loadHls();
+    if (Hls && Hls.isSupported()) {
+      const h = new Hls({ enableWorker: true, lowLatencyMode: false });
+      video.__hls = h;
+      h.loadSource(src);
+      h.attachMedia(video);
+      h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      h.on(Hls.Events.ERROR, (evt, data) => {
+        if (!data || !data.fatal) return;
+        const st = $('#mediaStatus');
+        if (st) st.textContent = 'Stream issue — trying through the proxy…';
+        h.destroy();
+        video.__hls = null;
+        video.src = '/api/media?u=' + encodeURIComponent(src);
+        video.play().catch(() => {});
+      });
+      return 'hls';
+    }
+  } catch (e) {}
+  video.src = src;
+  video.play().catch(() => {});
+  return 'native';
+}
+
+/* ---- official course content (paginated, folder-wise then flat) ---- */
+async function offFetchContent(courseId) {
+  for (const fw of ['1', '0']) {
+    const out = [];
+    for (let start = 0; start <= 400; start += 10) {
+      const j = await offGet('/get/course_class_freecontentv2?courseid=' + encodeURIComponent(courseId) + '&start=' + start + '&folder_wise_course=' + fw);
+      const arr = Array.isArray(j) ? j : j.data || [];
+      if (!arr.length) break;
+      out.push(...arr);
+      if (arr.length < 10) break;
+    }
+    if (out.length) return out;
+  }
+  return [];
+}
+
+async function offBuildItems(records) {
+  const items = [];
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i] || {};
+    const mt = String(r.material_type || '').toUpperCase();
+    if (mt === 'TEST') continue;
+    const vids = [];
+    const hls = await offDecrypt((r.livestream_links && r.livestream_links[0] && r.livestream_links[0].path) || '');
+    const primary = await offDecrypt(r.file_link);
+    const dl = await offDecrypt(r.download_link);
+    [primary, hls, dl].forEach((u) => { if (/^https?:\/\//i.test(u) && vids.indexOf(u) < 0) vids.push(u); });
+    const pdfs = [];
+    for (const raw of [r.pdf_link, r.pdf_link2]) {
+      const u = await offDecrypt(raw);
+      if (/^https?:\/\//i.test(u) && pdfs.indexOf(u) < 0) pdfs.push(u);
+    }
+    if (!vids.length && !pdfs.length) continue;
+    const chapter = String(r.folder_name || r.chapter_name || r.subject_name || r.subject || 'All classes').trim() || 'All classes';
+    items.push({
+      id: 'of' + items.length,
+      title: String(r.Title || r.title || 'Class ' + (items.length + 1)).trim(),
+      chapter: chapter,
+      videos: vids.slice(0, 1).map((u) => ({ u: u })),
+      pdfs: pdfs.slice(0, 1).map((u) => ({ u: u })),
+      tests: [],
+    });
+  }
+  return items;
+}
+
 async function offImport(officialId, name, cover) {
-  const j = await offGet('/get/course_class_freecontentv2?courseid=' + encodeURIComponent(officialId) + '&start=0&folder_wise_course=1');
-  const arr = Array.isArray(j) ? j : j.data || [];
-  if (!Array.isArray(arr) || !arr.length) throw new Error('is batch me content nahi mila');
-  const items = offNormalize(arr).map((x, n) => ({
-    id: 'of' + n,
-    title: x.title,
-    chapter: x.chapter || 'General',
-    videos: x.videos.map((u) => ({ u: u })),
-    pdfs: x.pdfs.map((u) => ({ u: u })),
-    tests: [],
-  }));
-  if (!items.length) throw new Error('playable files nahi mile (sample: ' + JSON.stringify(arr[0] || {}).slice(0, 160) + ')');
+  const out = $('#offOut');
+  const say = (m, ok) => { if (out) { out.textContent = m; out.dataset.state = ok === undefined ? '' : ok ? 'ok' : 'err'; } };
+  say('Content laa raha hoon…');
+  const records = await offFetchContent(officialId);
+  if (!records.length) throw new Error('is batch me content nahi mila');
+  say(records.length + ' records mile — links decrypt ho rahe hain…');
+  const items = await offBuildItems(records);
+  if (!items.length) throw new Error('is batch me playable files nahi milin (' + records.length + ' records)');
   const chapters = [];
   items.forEach((i) => { if (chapters.indexOf(i.chapter) < 0) chapters.push(i.chapter); });
   const batch = {
@@ -654,6 +796,7 @@ async function offImport(officialId, name, cover) {
     officialId: officialId,
     importedAt: new Date().toISOString(),
   };
+  say('Save ho raha hai — ' + items.length + ' items…');
   const res = await officialCall({ op: 'saveBatch', batch: batch });
   if (!res || !res.ok) throw new Error((res && res.error) || 'server par save nahi hua');
   return batch;
@@ -728,7 +871,7 @@ function renderBatches(list) {
   }
   box.innerHTML = list.map((b) => `<div class="off-row">
       ${b.cover ? `<img src="${esc(b.cover)}" alt="">` : '<span class="off-dot">▦</span>'}
-      <div><b>${esc(b.name)}</b><small>ID ${esc(b.id)}${b.chapters ? ' · ' + b.chapters + ' chapters' : ''}</small></div>
+      <div><b>${esc(b.name)}</b><small>ID ${esc(b.id)}${b.paid ? ' · ' + esc(b.paid) : ''}${b.chapters ? ' · ' + b.chapters + ' chapters' : ''}</small></div>
       <button class="secondary" data-import="${esc(b.id)}" data-name="${esc(b.name)}" data-cover="${esc(b.cover || '')}">Import ↗</button>
     </div>`).join('');
   box.querySelectorAll('[data-import]').forEach((btn) => {
@@ -809,16 +952,17 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     const video = $('#lectureVideo');
     const status = (s) => { const n = $('#mediaStatus'); if (n) n.textContent = s; };
     const startAt = state.positions[uid] || 0;
-    video.src = fileUrl(f);
+    const srcUrl = fileUrl(f);
+    attachVideo(video, srcUrl);
     video.onloadedmetadata = () => {
       if (startAt && startAt < video.duration - 5) video.currentTime = startAt;
     };
-    video.onplaying = () => status('Playing · original server');
+    video.onplaying = () => status(isHls(srcUrl) ? 'Playing · live stream (HLS)' : 'Playing · original server');
     video.onwaiting = () => { if (video.currentTime > 0) status('Buffering the next part of this lecture…'); };
     video.onerror = () => status('Could not start this video. Tap Retry, or use Download.');
     const save = () => { if (video.currentTime) { state.positions[uid] = video.currentTime; persist(); } };
     video.ontimeupdate = () => { if (Date.now() - (save.t || 0) > 4000) { save.t = Date.now(); save(); } };
-    $('#retryVideo').onclick = () => { const t = video.currentTime || 0; video.src = fileUrl(f); video.load(); video.currentTime = t; video.play().catch(() => {}); };
+    $('#retryVideo').onclick = () => { const t = video.currentTime || 0; attachVideo(video, srcUrl); video.currentTime = t; };
     cleanup = () => { save(); video.pause(); video.removeAttribute('src'); video.load(); };
     return;
   }
