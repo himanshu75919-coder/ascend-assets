@@ -237,14 +237,15 @@ async function guardOp(op, body, req, res) {
     const tk = THROTTLE + ':' + crypto.createHash('sha1').update(user).digest('hex').slice(0, 12);
     let th = { n: 0, at: 0 };
     try { const raw = await kvGet(tk); if (raw) th = JSON.parse(raw) || th; } catch (e) {}
-    if (th.n >= 5 && Date.now() - th.at < 15 * 60000) {
-      res.status(429).json({ ok: false, error: 'Too many wrong attempts. Locked for 15 minutes.', locked: Math.ceil((15 * 60000 - (Date.now() - th.at)) / 1000) });
-      return;
-    }
     const aliases = [String(cred.email).toLowerCase(), 'himanshu', 'admin', 'owner'];
-    if (aliases.indexOf(user) < 0 || shaPass(cred.salt, pass) !== cred.hash) {
+    const passOk = aliases.indexOf(user) >= 0 && shaPass(cred.salt, pass) === cred.hash;
+    if (!passOk) {
       th = { n: (th.n || 0) + 1, at: Date.now() };
       await kvSet(tk, JSON.stringify(th)).catch(() => {});
+      if (th.n >= 5) {
+        res.status(429).json({ ok: false, error: 'Too many wrong attempts. Locked for 15 minutes.', locked: 900 });
+        return;
+      }
       res.status(401).json({ ok: false, error: 'Wrong username or password', attempts: th.n, left: Math.max(0, 5 - th.n) });
       return;
     }
@@ -364,6 +365,8 @@ async function guardOp(op, body, req, res) {
   res.status(400).json({ ok: false, error: 'unknown guard op' });
 }
 
+const COPY_META = {"defaults":{"brand":"ascend","brandSub":"ONYX EDITION","navTitle":"YOUR STUDY SPACE","navHome":"Home","navNew":"Nayi classes","navBatches":"My batches","navNotes":"PDF library","navTests":"Quizzes & tests","navSaved":"Saved lessons","quickTitle":"QUICK ACCESS","supportTitle":"HERE TO HELP","supportHead":"Stuck on something?","supportText":"Report a file or get support.","supportBtn":"Message @StudyOnyx ↗","devTitle":"DESIGNED & POWERED BY","devName":"ĦƗMȺNSĦᵾ乂","devHandle":"@StudyOnyx","topLabel":"Your library. Uninterrupted.","searchPlaceholder":"Search chapters, lectures, PDFs…","helpLink":"Support ↗","footerBy":"Powered by","footerHelp":"Support & help:","adminLink":"Update classes","heroEyebrow":"LESS WAITING. MORE LEARNING.","heroTitle":"Your entire batch. One clear space.","heroText":"Lectures, PDFs and instant practice, arranged chapter by chapter.","heroBtn":"Explore my batches ↗","batchTitle":"Your batches. Your next level.","batchSub":"Choose your subject, open a chapter and start studying.","newTitle":"Nayi classes.","newSub":"Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.","notesTitle":"Your PDF library.","testsTitle":"Practice, without the wait.","savedTitle":"Saved for your next session.","searchTitle":"Find your next lesson.","libSub":"All material stays connected to its original batch and chapter.","testsSub":"Original questions in a lightweight, built-in practice player.","libSearchLabel":"SEARCH YOUR MATERIAL","libSearchPlaceholder":"Search titles or chapters…","gateTitle":"Sign in with your Parmar ID","gateSub":"Aapke purchased batches khud detect ho jayenge. Naya batch aaya to apne aap add ho jayega.","gateBtn":"Sign in & sync my batches","gateSkip":"Skip for now →","gateNote":"Password sirf official API ko jaata hai — hamare server par save nahi hota.","accountSignIn":"Sign in","accountSignOut":"Sign out","syncChecking":"Checking your batches…"},"groups":[{"title":"Brand & shell","keys":[["brand","Brand name"],["brandSub","Brand sub-line"],["topLabel","Top bar text"],["searchPlaceholder","Search box placeholder"],["helpLink","Top bar help link"]]},{"title":"Sidebar navigation","keys":[["navTitle","Section label"],["navHome","Home"],["navNew","New classes"],["navBatches","My batches"],["navNotes","PDF library"],["navTests","Quizzes & tests"],["navSaved","Saved lessons"],["quickTitle","Second section label"]]},{"title":"Home hero","keys":[["heroEyebrow","Eyebrow"],["heroTitle","Big headline"],["heroText","Sub text"],["heroBtn","Button text"]]},{"title":"Page headings","keys":[["batchTitle","Batches page title"],["batchSub","Batches page sub"],["newTitle","New classes title"],["newSub","New classes sub"],["notesTitle","PDF library title"],["testsTitle","Quizzes title"],["savedTitle","Saved title"],["searchTitle","Search title"],["libSub","Library sub text"],["testsSub","Quizzes sub text"],["libSearchLabel","Library search label"],["libSearchPlaceholder","Library search placeholder"]]},{"title":"Login screen","keys":[["gateTitle","Login title"],["gateSub","Login sub text"],["gateBtn","Login button"],["gateSkip","Skip link"],["gateNote","Login note"],["syncChecking","Sync toast"],["accountSignIn","Account: sign in"],["accountSignOut","Account: sign out"]]},{"title":"Support & footer","keys":[["supportTitle","Support eyebrow"],["supportHead","Support heading"],["supportText","Support text"],["supportBtn","Support button"],["devTitle","Designer label"],["devName","Designer name"],["devHandle","Designer handle"],["footerBy","Footer prefix"],["footerHelp","Footer help label"],["adminLink","Admin link text"]]}]};
+
 export default async function handler(req, res) {
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
@@ -373,6 +376,7 @@ export default async function handler(req, res) {
 
   try {
     if (/^auth/.test(op)) { await guardOp(op, body, req, res); return; }
+    if (op === 'copyMeta') { res.status(200).json({ ok: true, defaults: COPY_META.defaults, groups: COPY_META.groups }); return; }
     if (op === 'getSite') {
       let copy = null;
       try { const raw = await kvGet(SITE_KEY); copy = raw ? JSON.parse(raw) : null; } catch (e) { copy = null; }
