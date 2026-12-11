@@ -513,12 +513,7 @@ function bindAdmin() {
       e.preventDefault();
       const out = $('#admOut');
       if (out) { out.textContent = 'Checking…'; out.dataset.state = ''; }
-      fetch('/api/official', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'adminLogin', email: $('#admEmail').value.trim(), password: $('#admPass').value }),
-      })
-        .then((r) => r.json())
+      adminCall({ op: 'adminLogin', email: $('#admEmail').value.trim(), password: $('#admPass').value })
         .then((j) => {
           if (!j.ok) throw new Error(j.error || 'login failed');
           state.adminToken = j.token;
@@ -553,7 +548,7 @@ function bindAdmin() {
   if (passForm) {
     passForm.onsubmit = (e) => {
       e.preventDefault();
-      officialCall({ op: 'adminPass', current: $('#admCur').value, next: $('#admNew').value }).then((j) => {
+      adminCall({ op: 'adminPass', current: $('#admCur').value, next: $('#admNew').value }).then((j) => {
         const out = $('#admPassOut');
         if (out) {
           out.textContent = j.ok ? 'Password changed. Next unlock will use the new one.' : 'Error: ' + (j.error || 'failed');
@@ -655,7 +650,7 @@ async function offRequest(path, opts) {
     try { j = JSON.parse(text); } catch (e) { j = { raw: text.slice(0, 200) }; }
     return { via: 'browser', http: r.status, json: j };
   } catch (e) {
-    const res = await officialCall({ op: 'classx', path: path, method: init.method, form: opts.form || null, headers: opts.headers || {} });
+    const res = await adminCall({ op: 'classx', path: path, method: init.method, form: opts.form || null, headers: opts.headers || {} });
     if (res && res.ok && res.json) return { via: 'server', http: res.http, json: res.json };
     throw new Error('network problem — your browser could not reach the API and the server relay failed too (' + (res && res.error ? res.error : e.message) + ')');
   }
@@ -964,6 +959,18 @@ function renderImported(list) {
       officialCall({ op: 'removeBatch', batchId: btn.dataset.remove }).then(() => location.reload());
     };
   });
+}
+
+const ADMIN_API = '/api/admin';
+
+function adminCall(payload) {
+  return fetch(ADMIN_API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.assign({ auth: state.adminToken || '' }, payload)),
+  })
+    .then((r) => r.json())
+    .catch((e) => ({ ok: false, error: e.message }));
 }
 
 function officialCall(payload) {
