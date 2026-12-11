@@ -1771,7 +1771,7 @@ function openUserGate() {
     btn.disabled = true;
     btn.textContent = 'Checking your ID…';
     msg.textContent = '';
-    const j = await engine({ op: 'login', email: $('#ugEmail').value.trim(), password: $('#ugPass').value });
+    const j = await studentLogin($('#ugEmail').value.trim(), $('#ugPass').value);
     if (!j.ok) {
       msg.textContent = 'Login failed: ' + (j.error || 'unknown');
       btn.disabled = false;
@@ -1783,6 +1783,84 @@ function openUserGate() {
     close();
     await autoSync(true);
   };
+}
+
+/* ---------- direct official API (browser, user's own IP) ---------- */
+const AUTO_BASE = 'https://parmaracademyapi.classx.co.in';
+const AUTO_HEAD = { 'Client-Service': 'Appx', 'Auth-Key': 'appxapi', source: 'website', Accept: 'application/json' };
+function devKey(seed) {
+  let h = 0x811c9dc5;
+  const s = String(seed || 'onyx');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  const x = h.toString(16).padStart(8, '0');
+  return x + '-' + x.slice(0, 4) + '-4' + x.slice(1, 4) + '-a' + x.slice(2, 5) + '-' + x + x.slice(0, 4);
+}
+async function autoOff(path, opts) {
+  opts = opts || {};
+  const h = Object.assign({}, AUTO_HEAD);
+  if (opts.token) { h.Authorization = opts.token; h['User-ID'] = String(opts.userId || ''); }
+  const init = { method: opts.form ? 'POST' : 'GET', headers: h, signal: AbortSignal.timeout(22000) };
+  if (opts.form) {
+    const f = new URLSearchParams();
+    Object.keys(opts.form).forEach(function (k) { f.append(k, String(opts.form[k])); });
+    init.body = f.toString();
+    h['Content-Type'] = 'application/x-www-form-urlencoded';
+  }
+  const r = await fetch(AUTO_BASE + path, init);
+  const txt = await r.text();
+  let j = null;
+  try { j = JSON.parse(txt); } catch (e) { j = null; }
+  return { status: r.status, json: j, text: txt.slice(0, 160) };
+}
+async function studentLogin(email, password) {
+  let lastErr = 'login failed';
+  try {
+    const r = await autoOff('/post/userLogin', { form: { email: email, password: password, device_id: devKey(email), device_type: 'web' } });
+    const d = (r.json && r.json.data) || {};
+    if (d.token) return { ok: true, via: 'direct', token: d.token, userId: String(d.userid || d.user_id || ''), name: d.name || '', email: email };
+    lastErr = (r.json && (r.json.message || r.json.msg)) || ('official http ' + r.status);
+    if (r.status === 203 || r.status === 200 || /credential|invalid|password/i.test(String(lastErr))) return { ok: false, error: lastErr };
+  } catch (e) { lastErr = 'network: ' + e.message; }
+  const j = await engine({ op: 'login', email: email, password: password });
+  return j && j.ok ? Object.assign({ via: 'server' }, j) : { ok: false, error: (j && j.error) || lastErr };
+}
+async function studentCourses(token, userId) {
+  const seen = {};
+  const rows = [];
+  try {
+    const a = await autoOff('/get/mycoursev2?userid=' + encodeURIComponent(userId), { token: token, userId: userId });
+    const arr = Array.isArray(a.json) ? a.json : ((a.json && a.json.data) || []);
+    (Array.isArray(arr) ? arr : []).forEach(function (b) {
+      const id = String(b.id || b.course_id || '');
+      if (!id || seen[id]) return;
+      seen[id] = 1;
+      rows.push({ id: id, name: String(b.title || b.name || b.course_name || ('Batch ' + id)), cover: String(b.image || b.thumbnail || b.image_url || b.course_image || '') });
+    });
+    const p = await autoOff('/get/get_all_purchasesv2?userid=' + encodeURIComponent(userId), { token: token, userId: userId });
+    const parr = Array.isArray(p.json) ? p.json : ((p.json && p.json.data) || []);
+    (Array.isArray(parr) ? parr : []).forEach(function (x) {
+      const cd = x.coursedt || {};
+      const id = String(cd.id || x.course_id || '');
+      if (!id || seen[id]) return;
+      seen[id] = 1;
+      rows.push({ id: id, name: String(cd.title || ('Batch ' + id)), cover: String(cd.image || '') });
+    });
+    if (rows.length) return { ok: true, via: 'direct', courses: rows };
+    if (a.status === 401) return { ok: false, error: 'session expired — sign in again' };
+  } catch (e) {}
+  return await engine({ op: 'courses', token: token, userId: userId });
+}
+async function importBatch(b) {
+  const cid = String(b.id || '').replace(/[^0-9]/g, '');
+  let rows = null;
+  try {
+    const r = await autoOff('/get/course_class_freecontentv2?courseid=' + cid + '&start=0&folder_wise_course=0', { token: user.token, userId: user.userId });
+    const arr = Array.isArray(r.json) ? r.json : ((r.json && r.json.data) || []);
+    if (Array.isArray(arr) && arr.length) rows = arr;
+  } catch (e) {}
+  const payload = { op: 'import', token: user.token, userId: user.userId, courseId: cid, name: b.name, cover: b.cover };
+  if (rows) payload.rows = rows;
+  return await engine(payload);
 }
 
 async function engine(payload) {
@@ -1814,7 +1892,7 @@ async function autoSync(loud) {
   syncing = true;
   if (loud) toast(txt('syncChecking'));
   try {
-    const c = await engine({ op: 'courses', token: user.token, userId: user.userId });
+    const c = await studentCourses(user.token, user.userId);
     if (!c.ok) {
       if (loud) toast('Sync failed: ' + (c.error || 'unknown'));
       syncing = false;
@@ -1827,7 +1905,7 @@ async function autoSync(loud) {
     let added = 0;
     for (const b of missing.slice(0, 8)) {
       if (loud) toast('Importing ' + b.name + '…');
-      const r = await engine({ op: 'import', token: user.token, userId: user.userId, courseId: b.id, name: b.name, cover: b.cover });
+      const r = await importBatch(b);
       if (r && r.ok) added++;
     }
     const staleCut = Date.now() - 12 * 3600 * 1000;
@@ -1837,7 +1915,7 @@ async function autoSync(loud) {
       const stamp = imp && imp.importedAt ? Date.parse(imp.importedAt) : 0;
       if (stamp && stamp > staleCut) continue;
       if (loud) toast('Refreshing ' + b.name + '…');
-      await engine({ op: 'import', token: user.token, userId: user.userId, courseId: b.id, name: b.name, cover: b.cover });
+      await importBatch(b);
     }
     user.syncedAt = Date.now();
     saveUser(user);

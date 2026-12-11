@@ -275,7 +275,7 @@ export default async function handler(req, res) {
       const userId = String(body.userId || '');
       const cid = String(body.courseId || '').replace(/[^0-9]/g, '');
       if (!cid) throw new Error('courseId required');
-      const rows = await contentRows(cid, token, userId);
+      const rows = Array.isArray(body.rows) && body.rows.length ? body.rows.slice(0, 3000) : await contentRows(cid, token, userId);
       if (!rows.length) throw new Error('no content rows for this batch');
       const batch = shapeBatch(cid, String(body.name || ''), String(body.cover || ''), rows);
       if (!batch.items.length) throw new Error('rows found but nothing playable');
