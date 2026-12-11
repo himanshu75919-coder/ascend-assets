@@ -67,6 +67,19 @@ const txt = (k) => {
 };
 let user = null;
 try { user = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { user = null; }
+
+/* ---------- copy protection: only our own domain may run this app ---------- */
+(function hostLock() {
+  const host = String(location.hostname || '').toLowerCase();
+  const own = /^(ascend-toppers(-[a-z0-9]+)*\.vercel\.app|localhost|127\.0\.0\.1)$/.test(host);
+  if (!own) {
+    document.documentElement.innerHTML = '<body style="margin:0;min-height:100dvh;display:grid;place-items:center;background:#070b14;color:#9fb0c9;font:15px/1.6 system-ui,sans-serif;text-align:center;padding:24px"><div><h2 style="color:#e8eefb;margin:0 0 8px">Unauthorised copy</h2><p>This page is running on a domain that does not own it. Open <b>ascend-toppers.vercel.app</b> instead.</p></div></body>';
+    throw new Error('unauthorised host');
+  }
+  try {
+    if (window.top && window.top !== window.self) window.top.location.href = window.location.href;
+  } catch (e) {}
+})();
 const isUrl = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
 const fileUrl = (f) => (isUrl(f && f.u) ? f.u : LIVE + (f && f.i));
 const proxyUrl = (f) => (isUrl(f && f.u) ? '/api/media?u=' + encodeURIComponent(f.u) : '/api/media?id=' + encodeURIComponent(f && f.i));
@@ -75,6 +88,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let settings = {};
+let SITE = null; /* remote controls from the admin console */
 let courses = [];
 let items = [];
 const map = {};
@@ -392,6 +406,8 @@ function render() {
   else if (page === 'site') html = siteEditor();
   else if (page === 'batches') html = heading(settings.batchPageTitle || txt('batchTitle'), txt('batchSub')) + `<div class="course-grid">${courses.map(cover).join('')}</div>`;
   else if (page === 'course') html = folderPage();
+  const featOf = { new: 'newPage', notes: 'notes', tests: 'tests', saved: 'saved' };
+  if (featOf[page] && !feat(featOf[page])) html = heading('Yeh section abhi off hai.', 'Owner ne ise admin console se temporarily band kiya hai. Baaki batches aur PDFs chal rahe hain.');
   else {
     const t = page === 'notes' ? txt('notesTitle') : page === 'tests' ? txt('testsTitle') : page === 'saved' ? txt('savedTitle') : txt('searchTitle');
     const d = page === 'tests' ? txt('testsSub') : txt('libSub');
@@ -1531,10 +1547,71 @@ function bindChrome() {
   }, true);
 }
 
+/* ---------------- remote controls (admin console -> website) ---------------- */
+async function loadSettings() {
+  try {
+    const j = await engine({ op: 'getSettings' });
+    if (j && j.ok && j.settings) SITE = j.settings;
+  } catch (e) {}
+  return SITE;
+}
+function feat(k) {
+  return !(SITE && SITE.features && SITE.features[k] === false);
+}
+function showMaintenance() {
+  const m = (SITE && SITE.maintenance) || {};
+  const box = document.getElementById('app');
+  if (!box) return;
+  box.innerHTML = `<div style="min-height:100dvh;display:grid;place-items:center;padding:28px;text-align:center">
+    <div style="max-width:520px">
+      <div style="font-size:12px;letter-spacing:.18em;color:#8fb3a8;margin-bottom:10px">ASCEND ONYX &middot; MAINTENANCE</div>
+      <h1 style="margin:0 0 12px;font-size:30px">${esc(m.title || 'Thodi der ka break.')}</h1>
+      <p style="margin:0 0 20px;color:#9fb0c9">${esc(m.text || '')}</p>
+      <button class="primary" onclick="location.reload()">Refresh karne ki koshish karo</button>
+      <p style="margin-top:18px;font-size:12px;color:#6b7c95"><a href="/admin">Owner login</a></p>
+    </div></div>`;
+}
+function applySettings() {
+  if (!SITE) return;
+  const b = SITE.banner || {};
+  if (b.on && b.text) {
+    const bar = document.createElement('div');
+    bar.id = 'siteBanner';
+    bar.setAttribute('style', 'position:fixed;left:0;right:0;top:0;z-index:9000;background:linear-gradient(90deg,#0f2a3a,#123b2e);border-bottom:1px solid #1d4a44;color:#d7f5ea;font-size:13px;padding:9px 16px;text-align:center');
+    bar.innerHTML = b.link ? `<a href="${esc(b.link)}" target="_blank" rel="noopener" style="color:#96eed6">${esc(b.text)} ↗</a>` : esc(b.text);
+    document.body.appendChild(bar);
+    document.body.style.paddingTop = '38px';
+  }
+  const g = SITE.joinGate || {};
+  if (g.on === false) { state.gate = state.gate || {}; state.gate.both = 1; persist(); }
+  const one = $('#joinOne');
+  const two = $('#joinTwo');
+  if (one && g.link1) one.href = g.link1;
+  if (two && g.link2) two.href = g.link2;
+  if (one && g.label1) { const n = one.querySelector('b'); if (n) n.textContent = g.label1; }
+  if (two && g.label2) { const n = two.querySelector('b'); if (n) n.textContent = g.label2; }
+  const handle = (SITE.links && SITE.links.supportHandle) || '';
+  if (handle) {
+    support = 'https://t.me/' + handle;
+    document.querySelectorAll('[data-support]').forEach((n) => { n.href = support; });
+  }
+  const navMap = { notes: 'notes', tests: 'tests', saved: 'saved', newPage: 'new' };
+  Object.keys(navMap).forEach((k) => {
+    const n = document.querySelector('[data-nav="' + navMap[k] + '"]');
+    if (n) n.hidden = !feat(k);
+  });
+  const searchForm = $('#searchForm');
+  if (searchForm) searchForm.hidden = !feat('search');
+  const help = document.querySelector('.help-link');
+  if (help) help.href = support;
+}
+
 async function boot() {
   loadStore();
   bindChrome();
   try { await loadCopy(); } catch (e) {}
+  try { await loadSettings(); } catch (e) {}
+  if (SITE && SITE.maintenance && SITE.maintenance.on === true) { showMaintenance(); return; }
   try {
     const res = await fetch('/api/data');
     if (!res.ok) throw new Error('catalog ' + res.status);
@@ -1542,11 +1619,13 @@ async function boot() {
     prepare(data);
     const boot = $('#bootLine');
     if (boot) boot.remove();
+    applySettings();
     navigate();
     gateUI();
     drawAccount();
-    if (!user) openUserGate();
-    else if (Date.now() - Number(user.syncedAt || 0) > 6 * 3600 * 1000) autoSync(false);
+    const needLogin = !(SITE && SITE.login && SITE.login.required === false);
+    if (needLogin && !user) openUserGate();
+    else if (user && feat('autosync') && Date.now() - Number(user.syncedAt || 0) > 6 * 3600 * 1000) autoSync(false);
   } catch (e) {
     const main = $('#main');
     if (main) main.innerHTML = `<div class="empty"><h3>Content could not load</h3><p>${esc(e.message)} — please refresh.</p><p><button class="primary" onclick="location.reload()">Try again</button></p></div>`;
@@ -1761,11 +1840,12 @@ function openUserGate() {
     </form>
     <div id="ugMsg" style="margin-top:12px;font-size:13px;color:#ffb4b4;min-height:18px"></div>
     <p style="margin:14px 0 0;color:#7e8ea6;font-size:12px">${esc(txt('gateNote'))}</p>
-    <a href="#" id="ugSkip" style="display:block;margin-top:12px;color:#96eed6;font-size:13px;text-decoration:none">${esc(txt('gateSkip'))}</a>
+    ${(SITE && SITE.login && SITE.login.allowSkip === true) ? `<a href="#" id="ugSkip" style="display:block;margin-top:12px;color:#96eed6;font-size:13px;text-decoration:none">${esc(txt('gateSkip'))}</a>` : '<p style="margin:12px 0 0;color:#6b7c95;font-size:12px">Owner ne is login ko compulsory rakha hai — sirf apne Parmar ID se aage badh sakte ho.</p>'}
   </div>`;
   document.body.appendChild(box);
   const close = () => box.remove();
-  $('#ugSkip').onclick = (e) => { e.preventDefault(); close(); };
+  const skipBtn = $('#ugSkip');
+  if (skipBtn) skipBtn.onclick = (e) => { e.preventDefault(); close(); };
   $('#userGateForm').onsubmit = async (e) => {
     e.preventDefault();
     const msg = $('#ugMsg');

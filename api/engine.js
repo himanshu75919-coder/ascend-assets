@@ -367,16 +367,84 @@ async function guardOp(op, body, req, res) {
 
 const COPY_META = {"defaults":{"brand":"ascend","brandSub":"ONYX EDITION","navTitle":"YOUR STUDY SPACE","navHome":"Home","navNew":"Nayi classes","navBatches":"My batches","navNotes":"PDF library","navTests":"Quizzes & tests","navSaved":"Saved lessons","quickTitle":"QUICK ACCESS","supportTitle":"HERE TO HELP","supportHead":"Stuck on something?","supportText":"Report a file or get support.","supportBtn":"Message @StudyOnyx ↗","devTitle":"DESIGNED & POWERED BY","devName":"ĦƗMȺNSĦᵾ乂","devHandle":"@StudyOnyx","topLabel":"Your library. Uninterrupted.","searchPlaceholder":"Search chapters, lectures, PDFs…","helpLink":"Support ↗","footerBy":"Powered by","footerHelp":"Support & help:","adminLink":"Update classes","heroEyebrow":"LESS WAITING. MORE LEARNING.","heroTitle":"Your entire batch. One clear space.","heroText":"Lectures, PDFs and instant practice, arranged chapter by chapter.","heroBtn":"Explore my batches ↗","batchTitle":"Your batches. Your next level.","batchSub":"Choose your subject, open a chapter and start studying.","newTitle":"Nayi classes.","newSub":"Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.","notesTitle":"Your PDF library.","testsTitle":"Practice, without the wait.","savedTitle":"Saved for your next session.","searchTitle":"Find your next lesson.","libSub":"All material stays connected to its original batch and chapter.","testsSub":"Original questions in a lightweight, built-in practice player.","libSearchLabel":"SEARCH YOUR MATERIAL","libSearchPlaceholder":"Search titles or chapters…","gateTitle":"Sign in with your Parmar ID","gateSub":"Aapke purchased batches khud detect ho jayenge. Naya batch aaya to apne aap add ho jayega.","gateBtn":"Sign in & sync my batches","gateSkip":"Skip for now →","gateNote":"Password sirf official API ko jaata hai — hamare server par save nahi hota.","accountSignIn":"Sign in","accountSignOut":"Sign out","syncChecking":"Checking your batches…"},"groups":[{"title":"Brand & shell","keys":[["brand","Brand name"],["brandSub","Brand sub-line"],["topLabel","Top bar text"],["searchPlaceholder","Search box placeholder"],["helpLink","Top bar help link"]]},{"title":"Sidebar navigation","keys":[["navTitle","Section label"],["navHome","Home"],["navNew","New classes"],["navBatches","My batches"],["navNotes","PDF library"],["navTests","Quizzes & tests"],["navSaved","Saved lessons"],["quickTitle","Second section label"]]},{"title":"Home hero","keys":[["heroEyebrow","Eyebrow"],["heroTitle","Big headline"],["heroText","Sub text"],["heroBtn","Button text"]]},{"title":"Page headings","keys":[["batchTitle","Batches page title"],["batchSub","Batches page sub"],["newTitle","New classes title"],["newSub","New classes sub"],["notesTitle","PDF library title"],["testsTitle","Quizzes title"],["savedTitle","Saved title"],["searchTitle","Search title"],["libSub","Library sub text"],["testsSub","Quizzes sub text"],["libSearchLabel","Library search label"],["libSearchPlaceholder","Library search placeholder"]]},{"title":"Login screen","keys":[["gateTitle","Login title"],["gateSub","Login sub text"],["gateBtn","Login button"],["gateSkip","Skip link"],["gateNote","Login note"],["syncChecking","Sync toast"],["accountSignIn","Account: sign in"],["accountSignOut","Account: sign out"]]},{"title":"Support & footer","keys":[["supportTitle","Support eyebrow"],["supportHead","Support heading"],["supportText","Support text"],["supportBtn","Support button"],["devTitle","Designer label"],["devName","Designer name"],["devHandle","Designer handle"],["footerBy","Footer prefix"],["footerHelp","Footer help label"],["adminLink","Admin link text"]]}]};
 
+const SET_KEY = 'onyx:v9:settings';
+const SET_DEFAULT = {
+  maintenance: { on: false, title: 'Thodi der ka break.', text: 'Site par maintenance chal raha hai. Kuch hi minute me wapas aa jayega.' },
+  login: { required: true, allowSkip: false },
+  joinGate: { on: true, link1: 'https://t.me/+Jlp6eWIQqDU4NzM1', link2: 'https://t.me/RAJNISHPRIME', label1: 'Study updates', label2: 'RAJNISH PRIME' },
+  features: { notes: true, tests: true, saved: true, search: true, newPage: true, autosync: true, pdfLibrary: true },
+  links: { supportHandle: 'StudyOnyx' },
+  banner: { on: false, text: '', link: '' },
+  updatedAt: null,
+};
+const HOST_OK = ['ascend-toppers.vercel.app', 'ascend-toppers-himanshu75919-coder.vercel.app'];
+function originOk(req) {
+  const o = String(req.headers.origin || req.headers.referer || '');
+  if (!o) return true;
+  try {
+    const h = new URL(o).hostname;
+    if (HOST_OK.indexOf(h) >= 0) return true;
+    if (/^ascend-toppers[a-z0-9-]*\.vercel\.app$/.test(h)) return true;
+    if (h === 'localhost' || h === '127.0.0.1') return true;
+    return false;
+  } catch (e) { return false; }
+}
+function mergeSettings(stored) {
+  const out = JSON.parse(JSON.stringify(SET_DEFAULT));
+  if (stored && typeof stored === 'object') Object.keys(stored).forEach((k) => {
+    if (k && typeof stored[k] === 'object' && stored[k] && !Array.isArray(stored[k])) out[k] = Object.assign({}, out[k] || {}, stored[k]);
+    else out[k] = stored[k];
+  });
+  return out;
+}
+const bool = (v) => v === true || v === 'true' || v === 1 || v === '1';
+function cleanSettings(body) {
+  const d = mergeSettings(body && body.settings);
+  return {
+    maintenance: { on: bool(d.maintenance.on), title: String(d.maintenance.title || '').slice(0, 120), text: String(d.maintenance.text || '').slice(0, 400) },
+    login: { required: bool(d.login.required), allowSkip: bool(d.login.allowSkip) },
+    joinGate: {
+      on: bool(d.joinGate.on),
+      link1: String(d.joinGate.link1 || '').slice(0, 300),
+      link2: String(d.joinGate.link2 || '').slice(0, 300),
+      label1: String(d.joinGate.label1 || '').slice(0, 60),
+      label2: String(d.joinGate.label2 || '').slice(0, 60),
+    },
+    features: {
+      notes: bool(d.features.notes), tests: bool(d.features.tests), saved: bool(d.features.saved),
+      search: bool(d.features.search), newPage: bool(d.features.newPage), autosync: bool(d.features.autosync), pdfLibrary: bool(d.features.pdfLibrary),
+    },
+    links: { supportHandle: String(d.links.supportHandle || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) },
+    banner: { on: bool(d.banner.on), text: String(d.banner.text || '').slice(0, 200), link: String(d.banner.link || '').slice(0, 300) },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export default async function handler(req, res) {
+  if (String(req.method || '').toUpperCase() === 'OPTIONS') { res.status(204).end(); return; }
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
   body = body || {};
   res.setHeader('cache-control', 'no-store');
   const op = String(body.op || 'getSite');
+  if (!originOk(req)) { res.status(403).json({ ok: false, error: 'This copy of the site is not authorised (origin blocked).' }); return; }
 
   try {
     if (/^auth/.test(op)) { await guardOp(op, body, req, res); return; }
     if (op === 'copyMeta') { res.status(200).json({ ok: true, defaults: COPY_META.defaults, groups: COPY_META.groups }); return; }
+    if (op === 'getSettings') {
+      let st = null;
+      try { const raw = await kvGet(SET_KEY); st = raw ? JSON.parse(raw) : null; } catch (e) { st = null; }
+      res.status(200).json({ ok: true, settings: mergeSettings(st) });
+      return;
+    }
+    if (op === 'saveSettings') {
+      if (!adminOk(String(body.auth || ''))) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
+      const clean = cleanSettings(body);
+      await kvSet(SET_KEY, JSON.stringify(clean));
+      res.status(200).json({ ok: true, settings: clean });
+      return;
+    }
     if (op === 'getSite') {
       let copy = null;
       try { const raw = await kvGet(SITE_KEY); copy = raw ? JSON.parse(raw) : null; } catch (e) { copy = null; }

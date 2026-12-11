@@ -172,6 +172,7 @@ async function showQR() {
 /* ===================== APP SHELL ===================== */
 const TABS = [
   ['overview', '◈', 'Overview'],
+  ['controls', '⚙', 'Controls'],
   ['batches', '▦', 'Batches'],
   ['words', '✎', 'Site words'],
   ['security', '⛨', 'Security'],
@@ -206,10 +207,11 @@ function renderApp() {
 async function renderTab() {
   const v = el('#view');
   const t = el('#tt'); const s = el('#ts');
-  const titles = { overview: ['Overview', 'What is live on the site right now.'], batches: ['Batches', 'Official engine: detect purchases, import in one click.'], words: ['Site words', 'Every heading, label and button on the public site.'], security: ['Security', 'Password, authenticator and approved devices.'] };
+  const titles = { overview: ['Overview', 'What is live on the site right now.'], controls: ['Controls', 'Maintenance, logins, links and every on/off switch.'], batches: ['Batches', 'Official engine: detect purchases, import in one click.'], words: ['Site words', 'Every heading, label and button on the public site.'], security: ['Security', 'Password, authenticator and approved devices.'] };
   if (t) t.textContent = titles[tab][0];
   if (s) s.textContent = titles[tab][1];
   if (tab === 'overview') return renderOverview(v);
+  if (tab === 'controls') return renderControls(v);
   if (tab === 'batches') return renderBatches(v);
   if (tab === 'words') return renderWords(v);
   if (tab === 'security') return renderSecurity(v);
@@ -273,6 +275,106 @@ async function renderOverview(v) {
     }
     pill.textContent = alive + ' / ' + Math.min(8, samples.length) + ' open';
     pill.className = 'pill ' + (alive ? 'ok' : 'bad');
+  };
+}
+
+
+/* ---------------- controls ---------------- */
+const FEATURE_LABELS = {
+  notes: 'PDF library page', tests: 'Quizzes & tests page', saved: 'Saved lessons page',
+  search: 'Global search box', newPage: 'New classes page', autosync: 'Auto batch sync after login',
+  pdfLibrary: 'PDF download links',
+};
+async function renderControls(v) {
+  v.innerHTML = '<div class="empty">Loading controls…</div>';
+  const j = await api({ op: 'getSettings' });
+  const st = (j && j.settings) || {};
+  const m = st.maintenance || {};
+  const lg = st.login || {};
+  const jg = st.joinGate || {};
+  const f = st.features || {};
+  const ln = st.links || {};
+  const bn = st.banner || {};
+  const sw = (id, on, label, hint) => `
+    <label class="item" style="cursor:pointer">
+      <div><b>${esc(label)}</b><div class="meta">${esc(hint || '')}</div></div>
+      <span class="row"><input type="checkbox" data-flag="${esc(id)}" ${on ? 'checked' : ''} style="width:18px;height:18px;accent-color:#4d8dff"><span class="tag ${on ? 'ok' : ''}">${on ? 'ON' : 'OFF'}</span></span>
+    </label>`;
+  v.innerHTML = `
+    <div class="card">
+      <div class="row between"><div><h2>Emergency switches</h2><p class="lead" style="margin:0">Ye site par turant asar karte hain (refresh par).</p></div>
+      <span class="pill" id="cPill">${st.updatedAt ? 'saved ' + new Date(st.updatedAt).toLocaleString() : 'not saved yet'}</span></div>
+      <div class="list" style="margin-top:14px">
+        ${sw('maintenance.on', m.on, 'Maintenance mode', 'Poora site band — sirf maintenance screen dikhega (admin chalta rahega).')}
+        ${sw('login.required', lg.required !== false, 'Parmar login compulsory', 'Off karne par students bina login ghoom sakte hain.')}
+        ${sw('login.allowSkip', lg.allowSkip === true, 'Login me "Skip" link', 'On = students bina login aage ja sakte hain. Off = login ke bina kuch nahi.')}
+        ${sw('joinGate.on', jg.on !== false, 'Telegram join gate', 'On = do channel join karne ka popup.')}
+      </div>
+    </div>
+    <div class="card">
+      <h2>Maintenance screen</h2>
+      <p class="lead">Jo text students ko dikhega.</p>
+      <label class="field"><span>Heading</span><input class="input" data-txt="maintenance.title" value="${esc(m.title || '')}"></label>
+      <label class="field"><span>Message</span><textarea class="input" data-txt="maintenance.text">${esc(m.text || '')}</textarea></label>
+    </div>
+    <div class="card">
+      <h2>Telegram links</h2>
+      <p class="lead">Join gate ke dono links, labels aur support handle.</p>
+      <div class="grid k2">
+        <label class="field"><span>Channel 1 link</span><input class="input" data-txt="joinGate.link1" value="${esc(jg.link1 || '')}"></label>
+        <label class="field"><span>Channel 1 label</span><input class="input" data-txt="joinGate.label1" value="${esc(jg.label1 || '')}"></label>
+        <label class="field"><span>Channel 2 link</span><input class="input" data-txt="joinGate.link2" value="${esc(jg.link2 || '')}"></label>
+        <label class="field"><span>Channel 2 label</span><input class="input" data-txt="joinGate.label2" value="${esc(jg.label2 || '')}"></label>
+        <label class="field"><span>Support handle (without @)</span><input class="input" data-txt="links.supportHandle" value="${esc(ln.supportHandle || '')}"></label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Announcement banner</h2>
+      <p class="lead">Site ke top par ek patti (optional).</p>
+      <div class="list">${sw('banner.on', bn.on === true, 'Banner chalu', '')}</div>
+      <div class="grid k2" style="margin-top:12px">
+        <label class="field"><span>Banner text</span><input class="input" data-txt="banner.text" value="${esc(bn.text || '')}"></label>
+        <label class="field"><span>Banner link (optional)</span><input class="input" data-txt="banner.link" value="${esc(bn.link || '')}"></label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Feature switches</h2>
+      <p class="lead">Jo band karoge wo nav se hat jayega aur route block ho jayega.</p>
+      <div class="list">${Object.keys(FEATURE_LABELS).map((k) => sw('features.' + k, f[k] !== false, FEATURE_LABELS[k], '')).join('')}</div>
+    </div>
+    <div class="sticky-actions"><div class="row between"><span class="pill" id="cState">ready</span>
+      <div class="row"><button class="btn soft" id="cReload">Reload</button><button class="btn" id="cSave">Save controls</button></div></div></div>`;
+
+  const readAll = () => {
+    const settings = { maintenance: {}, login: {}, joinGate: {}, features: {}, links: {}, banner: {} };
+    v.querySelectorAll('[data-flag]').forEach((cb) => {
+      const [g, k] = cb.dataset.flag.split('.');
+      settings[g][k] = cb.checked;
+      const tag = cb.parentElement.querySelector('.tag');
+      if (tag) { tag.textContent = cb.checked ? 'ON' : 'OFF'; tag.className = 'tag ' + (cb.checked ? 'ok' : ''); }
+    });
+    v.querySelectorAll('[data-txt]').forEach((inp) => {
+      const [g, k] = inp.dataset.txt.split('.');
+      settings[g][k] = inp.value;
+    });
+    return settings;
+  };
+  v.querySelectorAll('[data-flag]').forEach((cb) => { cb.onchange = readAll; });
+  el('#cReload').onclick = () => renderControls(v);
+  el('#cSave').onclick = async () => {
+    const btn = el('#cSave'); btn.disabled = true; btn.textContent = 'Saving…';
+    const settings = readAll();
+    const r = await api({ op: 'saveSettings', settings });
+    btn.disabled = false; btn.textContent = 'Save controls';
+    const pill = el('#cPill');
+    if (r && r.ok) {
+      if (pill) pill.textContent = 'saved ' + new Date(r.settings.updatedAt).toLocaleString();
+      toast('Controls saved — site par live', 'ok');
+      el('#cState').textContent = 'live';
+    } else {
+      toast((r && r.error) || 'could not save', 'err');
+      el('#cState').textContent = 'error';
+    }
   };
 }
 
