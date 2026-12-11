@@ -1116,11 +1116,26 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     video.onplaying = () => status(isHls(srcUrl) ? 'Playing · live stream (HLS)' : 'Playing · original server');
     video.onwaiting = () => { if (video.currentTime > 0) status('Buffering the next part of this lecture…'); };
     video.onerror = () => {
-      const backup = (x.videos || []).map((q) => fileUrl(q)).find((u) => /\.mp4(\?|$)/i.test(u) && u !== srcUrl);
-      if (backup && !video.__triedBackup) {
+      if (!video.__triedBackup) {
         video.__triedBackup = true;
-        status('Stream issue — trying the file server copy…');
-        attachVideo(video, backup);
+        status('Stream issue — trying the direct file…');
+        const fallback = async () => {
+          if (f.c && f.i) {
+            try {
+              const j = await fetch(ADMIN_API, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ op: 'resolve', courseId: f.c, itemId: f.i, kind: 'video-mp4' }),
+              }).then((r) => r.json());
+              if (j && j.ok && j.url && j.url !== srcUrl) return j.url;
+            } catch (e) {}
+          }
+          return (x.videos || []).map((q) => fileUrl(q)).find((u) => /\.mp4(\?|$)/i.test(u) && u !== srcUrl) || '';
+        };
+        fallback().then((u) => {
+          if (u) attachVideo(video, u);
+          else status('Could not start this video. Try Retry, or use Download.');
+        });
         return;
       }
       status('Could not start this video. Tap Retry, or use Download.');
