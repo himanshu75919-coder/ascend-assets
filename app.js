@@ -78,9 +78,9 @@ function dl(x, k, i = 0, label = 'Download') {
 function prepare(data) {
   settings = data.settings || {};
   courses = (data.courses || []).map((c) => {
-    const items2 = (c.items || []).map((x) => {
+    const items2 = (c.items || []).map((x, ix) => {
       const copy = Object.assign({}, x);
-      copy.uid = c.id + ':' + x.id;
+      copy.uid = c.id + ':' + (x.id || x.officialId || 'i' + ix);
       copy.subject = c.id;
       copy.chapter = x.chapter || 'General';
       copy.videos = x.videos || [];
@@ -1083,6 +1083,15 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   let f = x[k][index] || x[k][0];
   if (!f) return;
   if (f.c && f.i) f = await offResolve(f);
+  const pdfLike = (u) => /\.pdf(\?|$)/i.test(String(u || ''));
+  if (k === 'videos' && pdfLike(f.u)) {
+    k = 'pdfs';
+    if (x.pdfs && x.pdfs.length) f = x.pdfs[0].c && x.pdfs[0].i ? await offResolve(x.pdfs[0]) : x.pdfs[0];
+  }
+  if (k === 'pdfs' && !pdfLike(f.u) && x.pdfs && x.pdfs.length) {
+    const alt = x.pdfs.find((q) => pdfLike(q.u)) || x.pdfs[0];
+    f = alt.c && alt.i ? await offResolve(alt) : alt;
+  }
   cleanup();
   const related = `<div class="player-related"><h3>Everything for this lesson</h3>${actions(x)}<label class="note-label" for="personalNote">Personal notes · saved only in this browser</label><textarea id="personalNote" placeholder="Write a quick note…">${esc(state.notes[x.uid] || '')}</textarea></div>`;
   const dlg = $('#player');
@@ -1106,7 +1115,16 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     };
     video.onplaying = () => status(isHls(srcUrl) ? 'Playing · live stream (HLS)' : 'Playing · original server');
     video.onwaiting = () => { if (video.currentTime > 0) status('Buffering the next part of this lecture…'); };
-    video.onerror = () => status('Could not start this video. Tap Retry, or use Download.');
+    video.onerror = () => {
+      const backup = (x.videos || []).map((q) => fileUrl(q)).find((u) => /\.mp4(\?|$)/i.test(u) && u !== srcUrl);
+      if (backup && !video.__triedBackup) {
+        video.__triedBackup = true;
+        status('Stream issue — trying the file server copy…');
+        attachVideo(video, backup);
+        return;
+      }
+      status('Could not start this video. Tap Retry, or use Download.');
+    };
     const save = () => { if (video.currentTime) { state.positions[uid] = video.currentTime; persist(); } };
     video.ontimeupdate = () => { if (Date.now() - (save.t || 0) > 4000) { save.t = Date.now(); save(); } };
     $('#retryVideo').onclick = () => { const t = video.currentTime || 0; attachVideo(video, srcUrl); video.currentTime = t; };
@@ -1154,7 +1172,7 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   $('#playerContent').innerHTML = playerShell(x,
     '<div class="pdf-host" id="pdfHost"><div class="loader"><span class="spinner"></span><p id="pdfMsg">Connecting to your notes…</p><div class="pdf-progress"><i id="pdfBar"></i></div></div></div>',
     'Opening PDF…',
-    `<a class="download-link" id="pdfDl" href="${esc(fileUrl(f))}" download target="_blank" rel="noopener">↓ Download PDF</a><button id="retryPdf">↻ Retry</button><a class="secondary" id="pdfFull" href="#" target="_blank">↗ Open full page</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+    `<a class="download-link" id="pdfDl" href="${esc(fileUrl(f))}" download target="_blank" rel="noopener">↓ Download PDF</a><button id="retryPdf">↻ Retry</button><a class="secondary" id="pdfProxy" href="#">☁ Try via server</a><a class="secondary" id="pdfFull" href="#" target="_blank">↗ Open full page</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
     related);
   if (!dlg.open) dlg.showModal();
   $('#closePlayer').onclick = closePlayer;
@@ -1165,14 +1183,22 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     const host = $('#pdfHost');
     if (!host) return;
     if (!blobMode) {
-      // first try: let the browser's PDF viewer stream it straight from our proxy
-      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(proxyUrl(f))}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
+      // first try: the fresh signed link, straight from the official file server
+      const direct = fileUrl(f);
+      host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(direct)}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
       const st = $('#mediaStatus');
-      if (st) st.textContent = 'Streaming PDF…';
+      if (st) st.textContent = 'Opening your notes…';
       const full = $('#pdfFull');
-      if (full) full.href = proxyUrl(f);
+      if (full) full.href = direct;
       const dl = $('#pdfDl');
-      if (dl) dl.href = fileUrl(f);
+      if (dl) dl.href = direct;
+      const proxyBtn = $('#pdfProxy');
+      if (proxyBtn) proxyBtn.onclick = (e) => {
+        e.preventDefault();
+        host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(proxyUrl(f))}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
+        if (full) full.href = proxyUrl(f);
+        if (st) st.textContent = 'Trying our server copy…';
+      };
       cleanup = () => {};
       return;
     }
