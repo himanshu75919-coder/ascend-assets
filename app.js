@@ -383,6 +383,7 @@ function libraryResults() {
 }
 
 function render() {
+  if (page === 'admin' || page === 'site') { location.replace('/admin'); return; }
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   let html = '';
   if (page === 'dashboard') html = home();
@@ -1622,7 +1623,7 @@ function applyCopy() {
   if (help) help.textContent = txt('helpLink');
   const foot = document.querySelector('footer');
   if (foot) {
-    foot.innerHTML = esc(txt('footerBy')) + ' <b>' + esc(txt('devName')) + '</b><span>' + esc(txt('footerHelp')) + ' <a href="' + esc(support || 'https://t.me/StudyOnyx') + '" target="_blank" rel="noopener">' + esc(txt('devHandle')) + ' ↗</a> · <a href="#admin">' + esc(txt('adminLink')) + '</a></span>';
+    foot.innerHTML = esc(txt('footerBy')) + ' <b>' + esc(txt('devName')) + '</b><span>' + esc(txt('footerHelp')) + ' <a href="' + esc(support || 'https://t.me/StudyOnyx') + '" target="_blank" rel="noopener">' + esc(txt('devHandle')) + ' ↗</a> · <a href="/admin">' + esc(txt('adminLink')) + '</a></span>';
   }
 }
 
