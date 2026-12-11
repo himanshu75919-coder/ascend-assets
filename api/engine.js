@@ -174,6 +174,196 @@ async function saveBatch(batch) {
   return imp.length;
 }
 
+/* ---------- admin guard: password + authenticator + device checks ---------- */
+const AUTH_KEY = 'onyx:v9:auth';
+const THROTTLE = 'onyx:v9:throttle';
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function b32encode(buf) {
+  let bits = 0, val = 0, out = '';
+  for (const b of buf) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function b32decode(str) {
+  const s = String(str).toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0, val = 0; const out = [];
+  for (const c of s) { val = (val << 5) | B32.indexOf(c); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+  return Buffer.from(out);
+}
+function totpAt(secretB32, ms) {
+  const key = b32decode(secretB32);
+  const step = Math.floor((ms || Date.now()) / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(step / 4294967296), 0);
+  buf.writeUInt32BE(step % 4294967296, 4);
+  const h = crypto.createHmac('sha1', key).update(buf).digest();
+  const o = h[h.length - 1] & 15;
+  const code = (((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1000000;
+  return String(code).padStart(6, '0');
+}
+function totpOk(secretB32, code) {
+  const c = String(code || '').replace(/[^0-9]/g, '');
+  if (c.length !== 6 || !secretB32) return false;
+  for (const d of [-1, 0, 1]) if (totpAt(secretB32, Date.now() + d * 30000) === c) return true;
+  return false;
+}
+function mint(payload, ms) {
+  const p = JSON.stringify(Object.assign({}, payload, { x: Date.now() + (ms || 300000) }));
+  return b64u(p) + '.' + b64u(crypto.createHmac('sha256', secret()).update(p).digest());
+}
+function readToken(t) {
+  if (!adminOk(t)) return null;
+  try { return JSON.parse(unb64(t.split('.')[0]).toString('utf8')); } catch (e) { return null; }
+}
+async function readAuth() {
+  try { const raw = await kvGet(AUTH_KEY); if (raw) { const j = JSON.parse(raw); if (j && typeof j === 'object') return j; } } catch (e) {}
+  return { login: '', secret: '', pending: '', devices: [], pendingDevices: [] };
+}
+const saveAuth = (a) => kvSet(AUTH_KEY, JSON.stringify(a));
+async function adminCred() {
+  try { const raw = await kvGet(ADM); if (raw) { const j = JSON.parse(raw); if (j && j.hash && j.salt) return j; } } catch (e) {}
+  return null;
+}
+const shaPass = (salt, pass) => crypto.createHash('sha256').update(salt + ':' + pass).digest('hex');
+const ipOf = (req) => String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket && req.socket.remoteAddress || '').trim().slice(0, 45);
+const uaOf = (req) => String(req.headers['user-agent'] || '').slice(0, 160);
+
+async function guardOp(op, body, req, res) {
+  if (op === 'authInit') {
+    const user = String(body.user || body.email || '').trim().toLowerCase();
+    const pass = String(body.password || '');
+    const cred = await adminCred();
+    if (!cred) { res.status(500).json({ ok: false, error: 'admin credential missing' }); return; }
+    const tk = THROTTLE + ':' + crypto.createHash('sha1').update(user).digest('hex').slice(0, 12);
+    let th = { n: 0, at: 0 };
+    try { const raw = await kvGet(tk); if (raw) th = JSON.parse(raw) || th; } catch (e) {}
+    if (th.n >= 5 && Date.now() - th.at < 15 * 60000) {
+      res.status(429).json({ ok: false, error: 'Too many wrong attempts. Locked for 15 minutes.', locked: Math.ceil((15 * 60000 - (Date.now() - th.at)) / 1000) });
+      return;
+    }
+    const aliases = [String(cred.email).toLowerCase(), 'himanshu', 'admin', 'owner'];
+    if (aliases.indexOf(user) < 0 || shaPass(cred.salt, pass) !== cred.hash) {
+      th = { n: (th.n || 0) + 1, at: Date.now() };
+      await kvSet(tk, JSON.stringify(th)).catch(() => {});
+      res.status(401).json({ ok: false, error: 'Wrong username or password', attempts: th.n, left: Math.max(0, 5 - th.n) });
+      return;
+    }
+    await kvSet(tk, JSON.stringify({ n: 0, at: Date.now() })).catch(() => {});
+    const a = await readAuth();
+    if (!a.login) { a.login = cred.email; await saveAuth(a); }
+    res.status(200).json({ ok: true, stage: a.secret ? 'totp' : 'setup', ticket: mint({ u: cred.email, s: 'totp' }, 600000), email: cred.email, devices: (a.devices || []).length });
+    return;
+  }
+  if (op === 'authSetup') {
+    const t = readToken(String(body.ticket || ''));
+    if (!t || t.s !== 'totp') { res.status(401).json({ ok: false, error: 'session expired — sign in again' }); return; }
+    const a = await readAuth();
+    if (a.secret) { res.status(200).json({ ok: true, already: true }); return; }
+    if (!a.pending) { a.pending = b32encode(crypto.randomBytes(20)); await saveAuth(a); }
+    const label = 'AscendOnyx Admin (' + t.u + ')';
+    const uri = 'otpauth://totp/' + encodeURIComponent(label) + '?secret=' + a.pending + '&issuer=AscendOnyx&algorithm=SHA1&digits=6&period=30';
+    res.status(200).json({ ok: true, secret: a.pending, otpauth: uri });
+    return;
+  }
+  if (op === 'authTotp') {
+    const t = readToken(String(body.ticket || ''));
+    if (!t || t.s !== 'totp') { res.status(401).json({ ok: false, error: 'session expired — sign in again' }); return; }
+    const did = String(body.deviceId || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64);
+    if (!did) { res.status(400).json({ ok: false, error: 'device id missing' }); return; }
+    const a = await readAuth();
+    const sec = a.secret || a.pending;
+    if (!sec) { res.status(400).json({ ok: false, error: 'Authenticator is not set up yet' }); return; }
+    if (!totpOk(sec, body.code)) { res.status(401).json({ ok: false, error: 'That 6-digit code is not valid — check your authenticator app' }); return; }
+    if (!a.secret) { a.secret = a.pending; a.pending = ''; a.activatedAt = new Date().toISOString(); }
+    if (!Array.isArray(a.devices)) a.devices = [];
+    if (!Array.isArray(a.pendingDevices)) a.pendingDevices = [];
+    const known = a.devices.find((d) => d.id === did);
+    if (!a.devices.length) {
+      a.devices.push({ id: did, ua: uaOf(req), ip: ipOf(req), first: Date.now(), last: Date.now(), label: 'Primary device' });
+      await saveAuth(a);
+      res.status(200).json({ ok: true, token: mint({ e: t.u }, 30 * 86400000), email: t.u, device: 'primary', devices: a.devices.length });
+      return;
+    }
+    if (known) {
+      known.last = Date.now(); known.ip = ipOf(req); known.ua = uaOf(req);
+      a.pendingDevices = a.pendingDevices.filter((p) => p.id !== did);
+      await saveAuth(a);
+      res.status(200).json({ ok: true, token: mint({ e: t.u }, 30 * 86400000), email: t.u, device: 'known', devices: a.devices.length });
+      return;
+    }
+    a.pendingDevices = a.pendingDevices.filter((p) => p.id !== did);
+    a.pendingDevices.push({ id: did, ua: uaOf(req), ip: ipOf(req), at: Date.now() });
+    a.pendingDevices = a.pendingDevices.slice(-8);
+    await saveAuth(a);
+    res.status(403).json({ ok: false, needsApproval: true, error: 'New device blocked. Approve it from Security → Devices on an approved device.' });
+    return;
+  }
+  /* everything below needs a full owner session */
+  const t = readToken(String(body.auth || ''));
+  if (!t || !t.e) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
+  if (op === 'authWho') {
+    const a = await readAuth();
+    res.status(200).json({ ok: true, email: t.e, twoFactor: !!a.secret, devices: a.devices || [], pendingDevices: a.pendingDevices || [], since: a.createdAt || null });
+    return;
+  }
+  if (op === 'authDevices') {
+    const a = await readAuth();
+    if (!Array.isArray(a.devices)) a.devices = [];
+    if (!Array.isArray(a.pendingDevices)) a.pendingDevices = [];
+    const cmd = String(body.cmd || '');
+    const id = String(body.deviceId || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64);
+    if (cmd === 'approve') {
+      const p = a.pendingDevices.find((x) => x.id === id);
+      if (!p) throw new Error('pending device not found');
+      if (a.devices.length >= 5) throw new Error('device limit reached — remove one first');
+      a.devices.push({ id: id, ua: p.ua, ip: p.ip, first: p.at || Date.now(), last: Date.now(), label: String(body.label || 'Approved device').slice(0, 40) });
+      a.pendingDevices = a.pendingDevices.filter((x) => x.id !== id);
+      await saveAuth(a);
+    } else if (cmd === 'revoke') {
+      a.devices = a.devices.filter((x) => x.id !== id);
+      a.pendingDevices = a.pendingDevices.filter((x) => x.id !== id);
+      await saveAuth(a);
+    } else if (cmd === 'label') {
+      const d = a.devices.find((x) => x.id === id);
+      if (d) { d.label = String(body.label || d.label).slice(0, 40); await saveAuth(a); }
+    } else if (cmd === 'clearPending') {
+      a.pendingDevices = [];
+      await saveAuth(a);
+    }
+    res.status(200).json({ ok: true, devices: a.devices, pendingDevices: a.pendingDevices });
+    return;
+  }
+  if (op === 'authPass') {
+    const cred = await adminCred();
+    if (!cred) throw new Error('admin credential missing');
+    if (shaPass(cred.salt, String(body.current || '')) !== cred.hash) throw new Error('Current password is wrong');
+    const next = String(body.next || '');
+    if (next.length < 8) throw new Error('New password must be at least 8 characters');
+    const salt = crypto.randomBytes(8).toString('hex');
+    await kvSet(ADM, JSON.stringify({ email: cred.email, salt: salt, hash: shaPass(salt, next) }));
+    res.status(200).json({ ok: true, email: cred.email, changedAt: new Date().toISOString() });
+    return;
+  }
+  if (op === 'authReset2fa') {
+    const cred = await adminCred();
+    if (!cred) throw new Error('admin credential missing');
+    if (shaPass(cred.salt, String(body.password || '')) !== cred.hash) throw new Error('Password is wrong');
+    const a = await readAuth();
+    a.secret = ''; a.pending = ''; a.activatedAt = '';
+    await saveAuth(a);
+    res.status(200).json({ ok: true, reset: true });
+    return;
+  }
+  if (op === 'authKickAll') {
+    const a = await readAuth();
+    a.devices = []; a.pendingDevices = [];
+    await saveAuth(a);
+    res.status(200).json({ ok: true, devices: 0 });
+    return;
+  }
+  res.status(400).json({ ok: false, error: 'unknown guard op' });
+}
+
 export default async function handler(req, res) {
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
@@ -182,6 +372,7 @@ export default async function handler(req, res) {
   const op = String(body.op || 'getSite');
 
   try {
+    if (/^auth/.test(op)) { await guardOp(op, body, req, res); return; }
     if (op === 'getSite') {
       let copy = null;
       try { const raw = await kvGet(SITE_KEY); copy = raw ? JSON.parse(raw) : null; } catch (e) { copy = null; }
