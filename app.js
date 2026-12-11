@@ -9,6 +9,64 @@
 const ASSET = 'https://cdn.jsdelivr.net/gh/himanshu75919-coder/ascend-assets@main/';
 const LIVE = 'https://fs1icy-violet-46552000-43c2065b6d0c.herokuapp.com/dl/';
 const STORE = 'ascend_workspace_v2';
+const USER_KEY = 'onyx.user';
+
+const COPY_DEFAULT = {
+  brand: 'ascend',
+  brandSub: 'ONYX EDITION',
+  navTitle: 'YOUR STUDY SPACE',
+  navHome: 'Home',
+  navNew: 'Nayi classes',
+  navBatches: 'My batches',
+  navNotes: 'PDF library',
+  navTests: 'Quizzes & tests',
+  navSaved: 'Saved lessons',
+  quickTitle: 'QUICK ACCESS',
+  supportTitle: 'HERE TO HELP',
+  supportHead: 'Stuck on something?',
+  supportText: 'Report a file or get support.',
+  supportBtn: 'Message @StudyOnyx ↗',
+  devTitle: 'DESIGNED & POWERED BY',
+  devName: 'ĦƗMȺNSĦᵾ乂',
+  devHandle: '@StudyOnyx',
+  topLabel: 'Your library. Uninterrupted.',
+  searchPlaceholder: 'Search chapters, lectures, PDFs…',
+  helpLink: 'Support ↗',
+  footerBy: 'Powered by',
+  footerHelp: 'Support & help:',
+  adminLink: 'Update classes',
+  heroEyebrow: 'LESS WAITING. MORE LEARNING.',
+  heroTitle: 'Your entire batch. One clear space.',
+  heroText: 'Lectures, PDFs and instant practice, arranged chapter by chapter.',
+  heroBtn: 'Explore my batches ↗',
+  batchTitle: 'Your batches. Your next level.',
+  batchSub: 'Choose your subject, open a chapter and start studying.',
+  newTitle: 'Nayi classes.',
+  newSub: 'Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.',
+  notesTitle: 'Your PDF library.',
+  testsTitle: 'Practice, without the wait.',
+  savedTitle: 'Saved for your next session.',
+  searchTitle: 'Find your next lesson.',
+  libSub: 'All material stays connected to its original batch and chapter.',
+  testsSub: 'Original questions in a lightweight, built-in practice player.',
+  libSearchLabel: 'SEARCH YOUR MATERIAL',
+  libSearchPlaceholder: 'Search titles or chapters…',
+  gateTitle: 'Sign in with your Parmar ID',
+  gateSub: 'Aapke purchased batches khud detect ho jayenge. Naya batch aaya to apne aap add ho jayega.',
+  gateBtn: 'Sign in & sync my batches',
+  gateSkip: 'Skip for now →',
+  gateNote: 'Password sirf official API ko jaata hai — hamare server par save nahi hota.',
+  accountSignIn: 'Sign in',
+  accountSignOut: 'Sign out',
+  syncChecking: 'Checking your batches…',
+};
+let COPY = Object.assign({}, COPY_DEFAULT);
+const txt = (k) => {
+  const v = COPY[k];
+  return (v === undefined || v === null || v === '') ? (COPY_DEFAULT[k] || '') : v;
+};
+let user = null;
+try { user = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { user = null; }
 const isUrl = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
 const fileUrl = (f) => (isUrl(f && f.u) ? f.u : LIVE + (f && f.i));
 const proxyUrl = (f) => (isUrl(f && f.u) ? '/api/media?u=' + encodeURIComponent(f.u) : '/api/media?id=' + encodeURIComponent(f && f.i));
@@ -164,10 +222,10 @@ function heading(title, text) {
 function home() {
   return `<section class="hero">
     <div>
-      <span class="eyebrow"><span class="live-dot"></span> ${esc(settings.heroEyebrow || 'LESS WAITING. MORE LEARNING.')}</span>
-      <h1>${esc(settings.heroTitle || 'Your entire batch. One clear space.')}</h1>
-      <p>${esc(settings.heroText || 'Lectures, PDFs and instant practice, arranged chapter by chapter.')}</p>
-      <a class="primary" href="#batches">Explore my batches ↗</a>
+      <span class="eyebrow"><span class="live-dot"></span> ${esc(settings.heroEyebrow || txt('heroEyebrow'))}</span>
+      <h1>${esc(settings.heroTitle || txt('heroTitle'))}</h1>
+      <p>${esc(settings.heroText || txt('heroText'))}</p>
+      <a class="primary" href="#batches">${esc(txt('heroBtn'))}</a>
     </div>
     <div class="orb-art" aria-hidden="true"><i class="orb-ring"></i><i class="orb-ring second"></i><div class="orb-core">a↗</div><span class="floating-token">▤</span><span class="floating-token bottom">▶</span></div>
   </section>
@@ -330,12 +388,13 @@ function render() {
   if (page === 'dashboard') html = home();
   else if (page === 'new') html = newPage();
   else if (page === 'admin') html = adminPage();
-  else if (page === 'batches') html = heading(settings.batchPageTitle || 'Your batches. Your next level.', 'Choose your subject, open a chapter and start studying.') + `<div class="course-grid">${courses.map(cover).join('')}</div>`;
+  else if (page === 'site') html = siteEditor();
+  else if (page === 'batches') html = heading(settings.batchPageTitle || txt('batchTitle'), txt('batchSub')) + `<div class="course-grid">${courses.map(cover).join('')}</div>`;
   else if (page === 'course') html = folderPage();
   else {
-    const t = page === 'notes' ? 'Your PDF library.' : page === 'tests' ? 'Practice, without the wait.' : page === 'saved' ? 'Saved for your next session.' : 'Find your next lesson.';
-    const d = page === 'tests' ? 'Original questions in a lightweight, built-in practice player.' : 'All material stays connected to its original batch and chapter.';
-    html = heading(t, d) + `<div class="toolbar"><span class="count">SEARCH YOUR MATERIAL</span><input id="listSearch" value="${esc(query)}" placeholder="Search titles or chapters…" aria-label="Search files"></div><div id="libraryResults">${libraryResults()}</div>`;
+    const t = page === 'notes' ? txt('notesTitle') : page === 'tests' ? txt('testsTitle') : page === 'saved' ? txt('savedTitle') : txt('searchTitle');
+    const d = page === 'tests' ? txt('testsSub') : txt('libSub');
+    html = heading(t, d) + `<div class="toolbar"><span class="count">${esc(txt('libSearchLabel'))}</span><input id="listSearch" value="${esc(query)}" placeholder="${esc(txt('libSearchPlaceholder'))}" aria-label="Search files"></div><div id="libraryResults">${libraryResults()}</div>`;
   }
   $('#main').innerHTML = html;
   const input = $('#listSearch');
@@ -351,6 +410,7 @@ function render() {
   bindLoadMore();
   bindActions();
   bindAdmin();
+  bindSiteEditor();
   const side = $('#sidebar');
   if (side) side.classList.remove('open');
   const shade = $('#shade');
@@ -379,7 +439,7 @@ function bindActions() {
 /* ---------------- new classes page ---------------- */
 function newPage() {
   const list = freshItems(30);
-  const head = heading('Nayi classes.', 'Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.');
+  const head = heading(txt('newTitle'), txt('newSub'));
   if (!list.length) return head + empty('Abhi koi nayi class nahi', 'Jab naya material aayega, yahan automatic aa jayega.');
   return head + `<div class="toolbar"><span class="count">${list.length} NEW IN LAST 30 DAYS</span><a class="secondary" href="#batches">All batches ↗</a></div>
     <div class="lesson-list">${list.map((x, i) => row(x, i)).join('')}</div>`;
@@ -444,6 +504,10 @@ function adminPage() {
   const opts = courses.map((c) => `<option value="${c.id}">${esc(cname(c))}</option>`).join('');
   return `${heading('Control panel.', 'Add classes, import official batches, manage everything — no redeploy needed.')}
   ${adminBar()}
+  <div class="sync-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+    <div><h2 style="margin:0;font-size:17px">Site words &amp; design</h2><small style="color:var(--muted)">Change every heading, label, button and footer line on the site.</small></div>
+    <a class="primary" href="#site">✎ Open site editor ↗</a>
+  </div>
   <form class="sync-form" id="syncForm">
     <label>Secret key <input type="password" id="syncKey" value="${esc(state.syncKey || '')}" placeholder="sync secret" autocomplete="off"></label>
     <div class="sync-grid">
@@ -1042,7 +1106,7 @@ function renderBatches(list) {
 /* ---------------- router ---------------- */
 function navigate() {
   const a = location.hash.slice(1).split('/');
-  page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search', 'new', 'admin'].includes(a[0]) ? a[0] : 'dashboard';
+  page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search', 'new', 'admin', 'site'].includes(a[0]) ? a[0] : 'dashboard';
   activeCourse = course(a[1]);
   try { chapter = decodeURIComponent(a[2] || ''); } catch (e) { chapter = ''; }
   if (chapter && !(activeCourse && activeCourse.chapters.some((ch) => ch === chapter || ch.startsWith(chapter + ' / ')))) chapter = '';
@@ -1200,6 +1264,21 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     if (!blobMode) {
       // first try: the fresh signed link, straight from the official file server
       const direct = fileUrl(f);
+      const pr = f.c && f.i ? await engine({ op: 'probe', url: direct }) : { ok: true, alive: true };
+      if (pr && pr.ok && pr.alive === false) {
+        const off = 'https://www.parmaracademy.in/courses/' + esc(String(f.c || ''));
+        host.innerHTML = `<div class="empty" style="padding:26px 18px">
+          <h3>Official PDF link is down</h3>
+          <p>Parmar Academy ka file server is file ke liye <b>404</b> de raha hai (<i>Google-Edge-Cache: not found</i>). Link fresh hai, file unke server par hi nahi mil rahi.</p>
+          <p style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+            <a class="primary" href="${off}" target="_blank" rel="noopener">↗ Official site par kholo</a>
+            <a class="secondary" href="${esc(direct)}" target="_blank" rel="noopener">Try direct link</a>
+          </p></div>`;
+        const s0 = $('#mediaStatus');
+        if (s0) s0.textContent = 'Official PDF is not available right now';
+        cleanup = () => {};
+        return;
+      }
       host.innerHTML = `<iframe id="resourceFrame" title="${esc(x.title)}" src="${esc(direct)}#toolbar=1&view=FitH" allow="fullscreen"></iframe>`;
       const st = $('#mediaStatus');
       if (st) st.textContent = 'Opening your notes…';
@@ -1454,6 +1533,7 @@ function bindChrome() {
 async function boot() {
   loadStore();
   bindChrome();
+  try { await loadCopy(); } catch (e) {}
   try {
     const res = await fetch('/api/data');
     if (!res.ok) throw new Error('catalog ' + res.status);
@@ -1463,6 +1543,9 @@ async function boot() {
     if (boot) boot.remove();
     navigate();
     gateUI();
+    drawAccount();
+    if (!user) openUserGate();
+    else if (Date.now() - Number(user.syncedAt || 0) > 6 * 3600 * 1000) autoSync(false);
   } catch (e) {
     const main = $('#main');
     if (main) main.innerHTML = `<div class="empty"><h3>Content could not load</h3><p>${esc(e.message)} — please refresh.</p><p><button class="primary" onclick="location.reload()">Try again</button></p></div>`;
@@ -1481,3 +1564,290 @@ setTimeout(() => {
     offRefreshAll(false).catch(() => {});
   } catch (e) {}
 }, 9000);
+
+
+/* ================= editable site copy ================= */
+const COPY_GROUPS = [
+  { title: 'Brand & shell', keys: [['brand', 'Brand name'], ['brandSub', 'Brand sub-line'], ['topLabel', 'Top bar text'], ['searchPlaceholder', 'Search box placeholder'], ['helpLink', 'Top bar help link']] },
+  { title: 'Sidebar navigation', keys: [['navTitle', 'Section label'], ['navHome', 'Home'], ['navNew', 'New classes'], ['navBatches', 'My batches'], ['navNotes', 'PDF library'], ['navTests', 'Quizzes & tests'], ['navSaved', 'Saved lessons'], ['quickTitle', 'Second section label']] },
+  { title: 'Home hero', keys: [['heroEyebrow', 'Eyebrow'], ['heroTitle', 'Big headline'], ['heroText', 'Sub text'], ['heroBtn', 'Button text']] },
+  { title: 'Page headings', keys: [['batchTitle', 'Batches page title'], ['batchSub', 'Batches page sub'], ['newTitle', 'New classes title'], ['newSub', 'New classes sub'], ['notesTitle', 'PDF library title'], ['testsTitle', 'Quizzes title'], ['savedTitle', 'Saved title'], ['searchTitle', 'Search title'], ['libSub', 'Library sub text'], ['testsSub', 'Quizzes sub text'], ['libSearchLabel', 'Library search label'], ['libSearchPlaceholder', 'Library search placeholder']] },
+  { title: 'Login screen', keys: [['gateTitle', 'Login title'], ['gateSub', 'Login sub text'], ['gateBtn', 'Login button'], ['gateSkip', 'Skip link'], ['gateNote', 'Login note'], ['syncChecking', 'Sync toast'], ['accountSignIn', 'Account: sign in'], ['accountSignOut', 'Account: sign out']] },
+  { title: 'Support & footer', keys: [['supportTitle', 'Support eyebrow'], ['supportHead', 'Support heading'], ['supportText', 'Support text'], ['supportBtn', 'Support button'], ['devTitle', 'Designer label'], ['devName', 'Designer name'], ['devHandle', 'Designer handle'], ['footerBy', 'Footer prefix'], ['footerHelp', 'Footer help label'], ['adminLink', 'Admin link text']] },
+];
+
+async function loadCopy() {
+  try {
+    const r = await fetch('/api/engine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'getSite' }),
+    }).then((x) => x.json());
+    if (r && r.ok && r.copy && typeof r.copy === 'object') COPY = Object.assign({}, COPY_DEFAULT, r.copy);
+  } catch (e) {}
+  applyCopy();
+}
+
+function applyCopy() {
+  const brand = document.querySelector('.brand > span:last-child');
+  if (brand) brand.innerHTML = esc(txt('brand')) + '<small>' + esc(txt('brandSub')) + '</small>';
+  const labels = document.querySelectorAll('.nav-label');
+  if (labels[0]) labels[0].textContent = txt('navTitle');
+  if (labels[1]) labels[1].textContent = txt('quickTitle');
+  const navMap = { dashboard: 'navHome', new: 'navNew', batches: 'navBatches', notes: 'navNotes', tests: 'navTests', saved: 'navSaved' };
+  document.querySelectorAll('nav a[data-nav]').forEach((a) => {
+    const sp = a.querySelector('span');
+    const key = navMap[a.dataset.nav];
+    if (sp && key) sp.textContent = txt(key);
+  });
+  document.querySelectorAll('.batch-nav a').forEach((a) => {
+    const m = /^#course\/([^/]+)/.exec(a.getAttribute('href') || '');
+    const sp = a.querySelector('span');
+    const c = m ? course(m[1]) : null;
+    if (sp && c) sp.textContent = c.name;
+  });
+  const sup = document.querySelector('.side-support');
+  if (sup) {
+    sup.innerHTML = '<span class="live-dot"></span> ' + esc(txt('supportTitle')) + '<h3>' + esc(txt('supportHead')) + '</h3><p>' + esc(txt('supportText')) + '</p><a href="' + esc(support || 'https://t.me/StudyOnyx') + '" target="_blank" rel="noopener">' + esc(txt('supportBtn')) + '</a>';
+  }
+  const dev = document.querySelector('.developer');
+  if (dev) {
+    dev.innerHTML = '<small>' + esc(txt('devTitle')) + '</small><b>' + esc(txt('devName')) + '</b><a href="' + esc(support || 'https://t.me/StudyOnyx') + '" target="_blank" rel="noopener">' + esc(txt('devHandle')) + '</a>';
+  }
+  const top = document.querySelector('.top-label');
+  if (top) top.textContent = txt('topLabel');
+  const search = $('#globalSearch');
+  if (search) search.placeholder = txt('searchPlaceholder');
+  const help = document.querySelector('.help-link');
+  if (help) help.textContent = txt('helpLink');
+  const foot = document.querySelector('footer');
+  if (foot) {
+    foot.innerHTML = esc(txt('footerBy')) + ' <b>' + esc(txt('devName')) + '</b><span>' + esc(txt('footerHelp')) + ' <a href="' + esc(support || 'https://t.me/StudyOnyx') + '" target="_blank" rel="noopener">' + esc(txt('devHandle')) + ' ↗</a> · <a href="#admin">' + esc(txt('adminLink')) + '</a></span>';
+  }
+}
+
+function bindSiteEditor() {
+  const form = $('#siteForm');
+  if (!form) return;
+  const filter = $('#siteFilter');
+  if (filter) {
+    filter.oninput = () => {
+      const q = filter.value.trim().toLowerCase();
+      form.querySelectorAll('[data-row]').forEach((row) => {
+        const hit = !q || row.dataset.row.toLowerCase().indexOf(q) >= 0 || (row.querySelector('input,textarea') || {}).value && row.textContent.toLowerCase().indexOf(q) >= 0;
+        row.hidden = !hit;
+      });
+    };
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const out = $('#siteOut');
+    if (out) { out.textContent = 'Saving…'; out.dataset.state = ''; }
+    const copy = Object.assign({}, COPY);
+    form.querySelectorAll('[data-key]').forEach((inp) => {
+      const v = String(inp.value || '').trim();
+      if (v) copy[inp.dataset.key] = v;
+      else delete copy[inp.dataset.key];
+    });
+    const r = await fetch('/api/engine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'saveSite', auth: state.adminToken || '', copy: copy }),
+    }).then((x) => x.json()).catch(() => ({ ok: false, error: 'network' }));
+    if (r && r.ok) {
+      COPY = Object.assign({}, COPY_DEFAULT, copy);
+      applyCopy();
+      render();
+      if ($('#siteOut')) { $('#siteOut').textContent = 'Saved · ' + (r.keys || 0) + ' fields live on the site.'; $('#siteOut').dataset.state = 'ok'; }
+      toast('Site words updated');
+    } else if (out) {
+      out.textContent = 'Error: ' + ((r && r.error) || 'could not save');
+      out.dataset.state = 'err';
+    }
+  };
+  const reset = $('#siteReset');
+  if (reset) {
+    reset.onclick = () => {
+      form.querySelectorAll('[data-key]').forEach((inp) => { inp.value = COPY_DEFAULT[inp.dataset.key] || ''; });
+    };
+  }
+}
+
+function siteEditor() {
+  if (adminLocked()) return adminLockCard();
+  const rows = COPY_GROUPS.map((g) => `
+    <div class="sync-form" style="margin-bottom:14px">
+      <h2 style="margin:0 0 4px;font-size:16px">${esc(g.title)}</h2>
+      <div class="sync-grid">
+        ${g.keys.map(([k, label]) => {
+          const long = String(COPY_DEFAULT[k] || '').length > 42;
+          const key = esc(k);
+          const val = esc(COPY[k] === undefined ? COPY_DEFAULT[k] : COPY[k]);
+          return `<label data-row="${esc(k + ' ' + label)}">${esc(label)}<small style="opacity:.6"> · ${key}</small>
+            ${long
+              ? `<textarea data-key="${key}" rows="2">${val}</textarea>`
+              : `<input data-key="${key}" value="${val}">`}
+          </label>`;
+        }).join('')}
+      </div>
+    </div>`).join('');
+  return `${heading('Site words.', 'Har heading, label, button aur footer line yahin se badlo — save karte hi site par live.')}
+  ${adminBar()}
+  <form id="siteForm" class="sync-form">
+    <div class="sync-actions" style="justify-content:space-between;align-items:center">
+      <input id="siteFilter" placeholder="Search any word…" style="max-width:320px">
+      <span style="display:flex;gap:8px"><button class="secondary" type="button" id="siteReset">Reset to defaults</button><button class="primary" type="submit">Save to site</button></span>
+    </div>
+    <output id="siteOut" class="sync-out"></output>
+  </form>
+  ${rows}
+  <p class="empty-note">Tip: hero and page headings can also be overridden from the catalog settings; whatever you save here wins.</p>`;
+}
+
+/* ================= student login + auto sync ================= */
+function saveUser(u) {
+  user = u;
+  try {
+    if (u) localStorage.setItem(USER_KEY, JSON.stringify(u));
+    else localStorage.removeItem(USER_KEY);
+  } catch (e) {}
+  drawAccount();
+}
+
+function drawAccount() {
+  let box = $('#sideAccount');
+  if (!box) {
+    const side = $('#sidebar');
+    if (!side) return;
+    box = document.createElement('div');
+    box.id = 'sideAccount';
+    box.className = 'side-support';
+    box.style.marginTop = '12px';
+    side.insertBefore(box, side.querySelector('.developer'));
+  }
+  if (user && user.token) {
+    box.innerHTML = `<span class="live-dot"></span> SIGNED IN<h3>${esc(user.name || user.email || 'Student')}</h3><p>${esc(user.email || '')}</p><a href="#" id="accSync">↻ Sync my batches now</a><a href="#" id="accOut" style="margin-top:6px">${esc(txt('accountSignOut'))}</a>`;
+    const s1 = $('#accSync');
+    if (s1) s1.onclick = (e) => { e.preventDefault(); autoSync(true); };
+  } else {
+    box.innerHTML = `<span class="live-dot"></span> NOT SIGNED IN<h3>Own your batches?</h3><p>Sign in with your Parmar ID to load your batches.</p><a href="#" id="accIn">${esc(txt('accountSignIn'))} ↗</a>`;
+    const s2 = $('#accIn');
+    if (s2) s2.onclick = (e) => { e.preventDefault(); openUserGate(); };
+  }
+  const out = $('#accOut');
+  if (out) out.onclick = (e) => { e.preventDefault(); saveUser(null); toast('Signed out'); };
+}
+
+function openUserGate() {
+  const old = $('#userGate');
+  if (old) old.remove();
+  const box = document.createElement('div');
+  box.id = 'userGate';
+  box.setAttribute('style', 'position:fixed;inset:0;z-index:9999;background:rgba(8,13,22,.94);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto');
+  box.innerHTML = `<div style="width:100%;max-width:440px;background:#111a28;border:1px solid #22314a;border-radius:20px;padding:22px;color:#e6eefc;font-family:inherit">
+    <div style="font-size:12px;letter-spacing:.14em;color:#8fb3a8;margin-bottom:8px">ASCEND ONYX · SIGN IN</div>
+    <h2 style="margin:0 0 6px;font-size:22px">${esc(txt('gateTitle'))}</h2>
+    <p style="margin:0 0 16px;color:#9fb0c9;font-size:14px">${esc(txt('gateSub'))}</p>
+    <form id="userGateForm">
+      <label style="display:block;font-size:12px;color:#9fb0c9;margin-bottom:10px">Parmar ID / email / phone
+        <input id="ugEmail" type="text" autocomplete="username" required placeholder="email or phone" style="width:100%;margin-top:6px;padding:11px 12px;border-radius:12px;border:1px solid #27374f;background:#0b1320;color:#e6eefc;font-size:15px">
+      </label>
+      <label style="display:block;font-size:12px;color:#9fb0c9;margin-bottom:14px">Password
+        <input id="ugPass" type="password" autocomplete="current-password" required placeholder="password" style="width:100%;margin-top:6px;padding:11px 12px;border-radius:12px;border:1px solid #27374f;background:#0b1320;color:#e6eefc;font-size:15px">
+      </label>
+      <button type="submit" id="ugBtn" style="width:100%;padding:13px;border-radius:12px;border:0;background:#96eed6;color:#08110d;font-weight:700;font-size:15px">${esc(txt('gateBtn'))}</button>
+    </form>
+    <div id="ugMsg" style="margin-top:12px;font-size:13px;color:#ffb4b4;min-height:18px"></div>
+    <p style="margin:14px 0 0;color:#7e8ea6;font-size:12px">${esc(txt('gateNote'))}</p>
+    <a href="#" id="ugSkip" style="display:block;margin-top:12px;color:#96eed6;font-size:13px;text-decoration:none">${esc(txt('gateSkip'))}</a>
+  </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  $('#ugSkip').onclick = (e) => { e.preventDefault(); close(); };
+  $('#userGateForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('#ugMsg');
+    const btn = $('#ugBtn');
+    btn.disabled = true;
+    btn.textContent = 'Checking your ID…';
+    msg.textContent = '';
+    const j = await engine({ op: 'login', email: $('#ugEmail').value.trim(), password: $('#ugPass').value });
+    if (!j.ok) {
+      msg.textContent = 'Login failed: ' + (j.error || 'unknown');
+      btn.disabled = false;
+      btn.textContent = txt('gateBtn');
+      return;
+    }
+    saveUser({ token: j.token, userId: j.userId, name: j.name, email: j.email, at: Date.now(), syncedAt: 0 });
+    btn.textContent = 'Syncing your batches…';
+    close();
+    await autoSync(true);
+  };
+}
+
+async function engine(payload) {
+  try {
+    const r = await fetch('/api/engine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await r.json();
+  } catch (e) {
+    return { ok: false, error: 'network: ' + e.message };
+  }
+}
+
+async function reloadCatalog() {
+  try {
+    const res = await fetch('/api/data');
+    if (!res.ok) return;
+    prepare(await res.json());
+    render();
+    applyCopy();
+  } catch (e) {}
+}
+
+let syncing = false;
+async function autoSync(loud) {
+  if (!user || !user.token || syncing) return;
+  syncing = true;
+  if (loud) toast(txt('syncChecking'));
+  try {
+    const c = await engine({ op: 'courses', token: user.token, userId: user.userId });
+    if (!c.ok) {
+      if (loud) toast('Sync failed: ' + (c.error || 'unknown'));
+      syncing = false;
+      return;
+    }
+    const have = {};
+    courses.forEach((x) => { have[x.id] = 1; });
+    const list = c.courses || [];
+    const missing = list.filter((b) => !have['off-' + b.id]);
+    let added = 0;
+    for (const b of missing.slice(0, 8)) {
+      if (loud) toast('Importing ' + b.name + '…');
+      const r = await engine({ op: 'import', token: user.token, userId: user.userId, courseId: b.id, name: b.name, cover: b.cover });
+      if (r && r.ok) added++;
+    }
+    const staleCut = Date.now() - 12 * 3600 * 1000;
+    const old = list.filter((b) => have['off-' + b.id]).slice(0, 3);
+    for (const b of old) {
+      const imp = courses.find((x) => x.id === 'off-' + b.id);
+      const stamp = imp && imp.importedAt ? Date.parse(imp.importedAt) : 0;
+      if (stamp && stamp > staleCut) continue;
+      if (loud) toast('Refreshing ' + b.name + '…');
+      await engine({ op: 'import', token: user.token, userId: user.userId, courseId: b.id, name: b.name, cover: b.cover });
+    }
+    user.syncedAt = Date.now();
+    saveUser(user);
+    if (added) {
+      await reloadCatalog();
+      toast(added + ' naya batch add ho gaya');
+    } else if (loud) {
+      toast(list.length + ' batches detected · website up to date');
+    }
+  } finally {
+    syncing = false;
+  }
+}
