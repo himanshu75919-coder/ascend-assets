@@ -1169,6 +1169,10 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   if (!x[k] || !x[k].length) k = x.videos.length ? 'videos' : x.pdfs.length ? 'pdfs' : 'tests';
   let f = x[k][index] || x[k][0];
   if (!f) return;
+  if (k === 'videos' && !isHls(f.u)) {
+    const stream = (x.videos || []).find((v) => isHls(v.u));
+    if (stream) f = stream;
+  }
   if (f.c && f.i) f = await offResolve(f);
   const pdfLike = (u) => /\.pdf(\?|$)/i.test(String(u || ''));
   if (k === 'videos' && pdfLike(f.u)) {

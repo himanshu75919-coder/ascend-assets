@@ -78,6 +78,10 @@ function toItem(r, titles, cid) {
     if (extOf(u) === 'pdf') push(pdfs, u, 'pdf');
   });
   if (!vids.length && !pdfs.length) return null;
+  /* HLS streams start in a fraction of a second and seek by segment, so they
+     always go first - the plain MP4 stays as the download / fallback copy. */
+  const hlsFirst = (f) => (/m3u8/i.test(String(f.u || '')) ? 0 : 1);
+  vids.sort((a, b) => hlsFirst(a) - hlsFirst(b));
   const item = {
     id: id,
     title: pick(r, ['Title', 'title', 'lecture_name', 'name']) || 'Lesson ' + id,
