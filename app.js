@@ -973,6 +973,19 @@ function adminCall(payload) {
     .catch((e) => ({ ok: false, error: e.message }));
 }
 
+async function offResolve(f) {
+  if (!f || !f.c || !f.i) return f;
+  try {
+    const j = await fetch(ADMIN_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'resolve', courseId: f.c, itemId: f.i, kind: f.k || '' }),
+    }).then((r) => r.json());
+    if (j && j.ok && j.url) return Object.assign({}, f, { u: j.url });
+  } catch (e) {}
+  return f;
+}
+
 function officialCall(payload) {
   const key = ($('#syncKey') || {}).value || state.syncKey || '';
   state.syncKey = key; persist();
@@ -1067,8 +1080,9 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   const x = map[uid];
   if (!x) return;
   if (!x[k] || !x[k].length) k = x.videos.length ? 'videos' : x.pdfs.length ? 'pdfs' : 'tests';
-  const f = x[k][index] || x[k][0];
+  let f = x[k][index] || x[k][0];
   if (!f) return;
+  if (f.c && f.i) f = await offResolve(f);
   cleanup();
   const related = `<div class="player-related"><h3>Everything for this lesson</h3>${actions(x)}<label class="note-label" for="personalNote">Personal notes · saved only in this browser</label><textarea id="personalNote" placeholder="Write a quick note…">${esc(state.notes[x.uid] || '')}</textarea></div>`;
   const dlg = $('#player');
