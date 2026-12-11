@@ -1056,14 +1056,20 @@ function adminCall(payload) {
 
 async function offResolve(f) {
   if (!f || !f.c || !f.i) return f;
+  /* a direct link is already the fastest route - never wait on the resolver */
+  if (isUrl(f.u)) return f;
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const kill = setTimeout(() => { try { ctl && ctl.abort(); } catch (e) {} }, 1200);
   try {
     const j = await fetch(ADMIN_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op: 'resolve', courseId: f.c, itemId: f.i, kind: f.k || '' }),
+      signal: ctl ? ctl.signal : undefined,
     }).then((r) => r.json());
     if (j && j.ok && j.url) return Object.assign({}, f, { u: j.url });
   } catch (e) {}
+  finally { clearTimeout(kill); }
   return f;
 }
 

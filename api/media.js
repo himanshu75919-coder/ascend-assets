@@ -228,7 +228,15 @@ export default async function handler(req, res) {
     if (v) res.setHeader(h, v);
   });
   res.setHeader('content-disposition', 'inline');
-  res.setHeader('cache-control', 'public, max-age=300');
+  /* playback speed: byte chunks never change, so let the edge keep them -
+     replay, seek-back and every other student reuse the cached copy. */
+  if (start !== null && end !== null) {
+    res.setHeader('cache-control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  } else if (headers.range) {
+    res.setHeader('cache-control', 'public, max-age=86400, s-maxage=604800');
+  } else {
+    res.setHeader('cache-control', 'public, max-age=300, s-maxage=3600');
+  }
 
   const size = Number(up.headers.get('content-length') || 0);
   if (size > STREAM_OVER && up.body) {
