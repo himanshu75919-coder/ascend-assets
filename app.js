@@ -1633,7 +1633,7 @@ function bindSiteEditor() {
   if (filter) {
     filter.oninput = () => {
       const q = filter.value.trim().toLowerCase();
-      form.querySelectorAll('[data-row]').forEach((row) => {
+      document.querySelectorAll('#main [data-row]').forEach((row) => {
         const hit = !q || row.dataset.row.toLowerCase().indexOf(q) >= 0 || (row.querySelector('input,textarea') || {}).value && row.textContent.toLowerCase().indexOf(q) >= 0;
         row.hidden = !hit;
       });
@@ -1644,10 +1644,11 @@ function bindSiteEditor() {
     const out = $('#siteOut');
     if (out) { out.textContent = 'Saving…'; out.dataset.state = ''; }
     const copy = Object.assign({}, COPY);
-    form.querySelectorAll('[data-key]').forEach((inp) => {
+    document.querySelectorAll('#main [data-key]').forEach((inp) => {
+      const k = inp.dataset.key;
       const v = String(inp.value || '').trim();
-      if (v) copy[inp.dataset.key] = v;
-      else delete copy[inp.dataset.key];
+      if (v && v !== COPY_DEFAULT[k]) copy[k] = v;
+      else delete copy[k];
     });
     const r = await fetch('/api/engine', {
       method: 'POST',
@@ -1668,7 +1669,7 @@ function bindSiteEditor() {
   const reset = $('#siteReset');
   if (reset) {
     reset.onclick = () => {
-      form.querySelectorAll('[data-key]').forEach((inp) => { inp.value = COPY_DEFAULT[inp.dataset.key] || ''; });
+      document.querySelectorAll('#main [data-key]').forEach((inp) => { inp.value = COPY_DEFAULT[inp.dataset.key] || ''; });
     };
   }
 }
