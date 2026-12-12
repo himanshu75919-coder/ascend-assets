@@ -471,6 +471,30 @@ async function guardOp(op, body, req, res) {
 const COPY_META = {"defaults":{"brand":"ascend","brandSub":"ONYX EDITION","navTitle":"YOUR STUDY SPACE","navHome":"Home","navNew":"Nayi classes","navBatches":"My batches","navNotes":"PDF library","navTests":"Quizzes & tests","navSaved":"Saved lessons","quickTitle":"QUICK ACCESS","supportTitle":"HERE TO HELP","supportHead":"Stuck on something?","supportText":"Report a file or get support.","supportBtn":"Message @StudyOnyx ↗","devTitle":"DESIGNED & POWERED BY","devName":"ĦƗMȺNSĦᵾ乂","devHandle":"@StudyOnyx","topLabel":"Your library. Uninterrupted.","searchPlaceholder":"Search chapters, lectures, PDFs…","helpLink":"Support ↗","footerBy":"Powered by","footerHelp":"Support & help:","adminLink":"Update classes","heroEyebrow":"LESS WAITING. MORE LEARNING.","heroTitle":"Your entire batch. One clear space.","heroText":"Lectures, PDFs and instant practice, arranged chapter by chapter.","heroBtn":"Explore my batches ↗","batchTitle":"Your batches. Your next level.","batchSub":"Choose your subject, open a chapter and start studying.","newTitle":"Nayi classes.","newSub":"Har din apne aap — jab bhi naya lecture, PDF ya test aata hai, yahan sabse pehle dikhta hai.","notesTitle":"Your PDF library.","testsTitle":"Practice, without the wait.","savedTitle":"Saved for your next session.","searchTitle":"Find your next lesson.","libSub":"All material stays connected to its original batch and chapter.","testsSub":"Original questions in a lightweight, built-in practice player.","libSearchLabel":"SEARCH YOUR MATERIAL","libSearchPlaceholder":"Search titles or chapters…","gateTitle":"Sign in with your Parmar ID","gateSub":"Aapke purchased batches khud detect ho jayenge. Naya batch aaya to apne aap add ho jayega.","gateBtn":"Sign in & sync my batches","gateSkip":"Skip for now →","gateNote":"Password sirf official API ko jaata hai — hamare server par save nahi hota.","accountSignIn":"Sign in","accountSignOut":"Sign out","syncChecking":"Checking your batches…"},"groups":[{"title":"Brand & shell","keys":[["brand","Brand name"],["brandSub","Brand sub-line"],["topLabel","Top bar text"],["searchPlaceholder","Search box placeholder"],["helpLink","Top bar help link"]]},{"title":"Sidebar navigation","keys":[["navTitle","Section label"],["navHome","Home"],["navNew","New classes"],["navBatches","My batches"],["navNotes","PDF library"],["navTests","Quizzes & tests"],["navSaved","Saved lessons"],["quickTitle","Second section label"]]},{"title":"Home hero","keys":[["heroEyebrow","Eyebrow"],["heroTitle","Big headline"],["heroText","Sub text"],["heroBtn","Button text"]]},{"title":"Page headings","keys":[["batchTitle","Batches page title"],["batchSub","Batches page sub"],["newTitle","New classes title"],["newSub","New classes sub"],["notesTitle","PDF library title"],["testsTitle","Quizzes title"],["savedTitle","Saved title"],["searchTitle","Search title"],["libSub","Library sub text"],["testsSub","Quizzes sub text"],["libSearchLabel","Library search label"],["libSearchPlaceholder","Library search placeholder"]]},{"title":"Login screen","keys":[["gateTitle","Login title"],["gateSub","Login sub text"],["gateBtn","Login button"],["gateSkip","Skip link"],["gateNote","Login note"],["syncChecking","Sync toast"],["accountSignIn","Account: sign in"],["accountSignOut","Account: sign out"]]},{"title":"Support & footer","keys":[["supportTitle","Support eyebrow"],["supportHead","Support heading"],["supportText","Support text"],["supportBtn","Support button"],["devTitle","Designer label"],["devName","Designer name"],["devHandle","Designer handle"],["footerBy","Footer prefix"],["footerHelp","Footer help label"],["adminLink","Admin link text"]]}]};
 
 const SET_KEY = 'onyx:v9:settings';
+
+/* ---------------------------------------------------------------- Supabase --
+   Analytics + student reports live in Postgres (project ascend-core schema in
+   studyking-vidyagram). Keys stay on the server: the browser only ever talks to
+   this endpoint, which validates the origin first. */
+const SB_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const SB_KEY = String(process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SECRET_KEY || '');
+const sbReady = () => !!(SB_URL && SB_KEY);
+const SYNC = String(process.env.SYNC_SECRET || '-');
+const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').slice(0, n);
+async function sbFetch(path, init) {
+  if (!sbReady()) throw new Error('supabase not configured');
+  const r = await fetch(SB_URL + path, Object.assign({
+    headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(9000),
+  }, init || {}));
+  const text = await r.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
+  if (!r.ok) throw new Error('supabase ' + r.status + ' ' + String(text).slice(0, 120));
+  return json;
+}
+const sbInsert = (table, row) => sbFetch('/rest/v1/' + table, { method: 'POST', body: JSON.stringify(row), headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' } });
+
 const SET_DEFAULT = {
   maintenance: { on: false, title: 'Thodi der ka break.', text: 'Site par maintenance chal raha hai. Kuch hi minute me wapas aa jayega.' },
   login: { required: true, allowSkip: false },
@@ -539,6 +563,71 @@ export default async function handler(req, res) {
 
   try {
     if (/^auth/.test(op)) { await guardOp(op, body, req, res); return; }
+
+    /* -------------------------------------------------- analytics + reports */
+    if (op === 'track') {
+      const kind = String(body.kind || 'view');
+      const OK = ['view', 'video', 'pdf', 'search', 'login', 'share'];
+      if (!sbReady()) { res.status(200).json({ ok: false, error: 'analytics off' }); return; }
+      if (OK.indexOf(kind) < 0) { res.status(200).json({ ok: false, error: 'bad kind' }); return; }
+      try {
+        await sbInsert('ascend_events', {
+          kind,
+          course_id: clip(body.courseId, 40) || null,
+          item_id: clip(body.itemId, 120) || null,
+          label: clip(body.label, 160) || null,
+          ms: Math.max(0, Math.min(86400000, Number(body.ms) || 0)) || null,
+          device: clip(body.device, 24) || null,
+          session: clip(body.session, 40) || null,
+          ua: uaOf(req),
+        });
+        res.status(200).json({ ok: true });
+      } catch (e) { res.status(200).json({ ok: false, error: String((e && e.message) || e).slice(0, 120) }); }
+      return;
+    }
+    if (op === 'report') {
+      if (!sbReady()) { res.status(200).json({ ok: false, error: 'reports off' }); return; }
+      const msg = clip(body.message, 600);
+      if (msg.length < 4) { res.status(200).json({ ok: false, error: 'message too short' }); return; }
+      try {
+        await sbInsert('ascend_reports', {
+          course_id: clip(body.courseId, 40) || null,
+          item_id: clip(body.itemId, 120) || null,
+          kind: clip(body.reportKind, 24) || 'broken',
+          message: msg,
+          contact: clip(body.contact, 80) || null,
+          ua: uaOf(req),
+        });
+        res.status(200).json({ ok: true });
+      } catch (e) { res.status(200).json({ ok: false, error: String((e && e.message) || e).slice(0, 120) }); }
+      return;
+    }
+    if (op === 'syncLog') {
+      if (String(body.key || '') !== SYNC) { res.status(401).json({ ok: false, error: 'bad key' }); return; }
+      try {
+        await sbInsert('ascend_sync_runs', {
+          source: clip(body.source, 40) || 'github-actions',
+          ok: body.ok === true,
+          batches: Math.max(0, Number(body.batches) || 0),
+          rows: Math.max(0, Number(body.rows) || 0),
+          duration_ms: Math.max(0, Number(body.durationMs) || 0) || null,
+          detail: body.detail && typeof body.detail === 'object' ? body.detail : null,
+          run_url: clip(body.runUrl, 300) || null,
+        });
+        res.status(200).json({ ok: true });
+      } catch (e) { res.status(200).json({ ok: false, error: String((e && e.message) || e).slice(0, 120) }); }
+      return;
+    }
+    if (op === 'stats') {
+      const owner = await ownerOk(String(body.auth || ''));
+      if (!owner && String(body.key || '') !== SYNC) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
+      if (!sbReady()) { res.status(200).json({ ok: false, error: 'analytics off' }); return; }
+      try {
+        const data = await sbFetch('/rest/v1/rpc/ascend_stats', { method: 'POST', body: '{}' });
+        res.status(200).json({ ok: true, stats: data });
+      } catch (e) { res.status(200).json({ ok: false, error: String((e && e.message) || e).slice(0, 160) }); }
+      return;
+    }
     if (op === 'copyMeta') { res.status(200).json({ ok: true, defaults: COPY_META.defaults, groups: COPY_META.groups }); return; }
     if (op === 'getSettings') {
       let st = null;
