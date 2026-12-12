@@ -1347,9 +1347,11 @@ async function openPlayer(uid, k = 'videos', index = 0) {
     const host = $('#pdfHost');
     if (!host) return;
     if (!blobMode) {
-      // first try: the fresh signed link, straight from the official file server
-      const direct = fileUrl(f);
-      const pr = f.c && f.i ? await engine({ op: 'probe', url: direct }) : { ok: true, alive: true };
+      // signed appx files only answer with an official-site referer, which a browser
+      // will not send cross-origin - those always go through our own /api/media
+      const signed = /appx\.co\.in|kaxa\.in|classx\.co\.in/i.test(String(fileUrl(f)));
+      const direct = signed ? proxyUrl(f) : fileUrl(f);
+      const pr = !signed && f.c && f.i ? await engine({ op: 'probe', url: direct }) : { ok: true, alive: true };
       if (pr && pr.ok && pr.alive === false) {
         const off = 'https://www.parmaracademy.in/courses/' + esc(String(f.c || ''));
         host.innerHTML = `<div class="empty" style="padding:26px 18px">

@@ -572,7 +572,9 @@ export default async function handler(req, res) {
       let status = 0;
       let type = '';
       try {
-        const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(9000) });
+        const ph = { Range: 'bytes=0-1' };
+        if (/appx\.co\.in|kaxa\.in|classx\.co\.in/i.test(url)) { ph.referer = 'https://parmaracademy.classx.co.in/'; ph.origin = 'https://parmaracademy.classx.co.in'; }
+        const r = await fetch(url, { method: 'GET', headers: ph, signal: AbortSignal.timeout(9000) });
         status = r.status;
         type = String(r.headers.get('content-type') || '');
       } catch (e) {
