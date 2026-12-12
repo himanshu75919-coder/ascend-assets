@@ -896,6 +896,14 @@ function loadHls() {
   return window.__hlsLoading;
 }
 
+function isYouTube(url) {
+  return /youtube\.com|youtu\.be/i.test(String(url || ''));
+}
+function youtubeId(url) {
+  const s = String(url || '');
+  const m = s.match(/(?:watch\?v=|embed\/|shorts\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(s) ? s : '');
+}
 function isHls(url) {
   return /\.m3u8(\?|$)/i.test(String(url || ''));
 }
@@ -1186,6 +1194,20 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   cleanup();
   const related = `<div class="player-related"><h3>Everything for this lesson</h3>${actions(x)}<label class="note-label" for="personalNote">Personal notes · saved only in this browser</label><textarea id="personalNote" placeholder="Write a quick note…">${esc(state.notes[x.uid] || '')}</textarea></div>`;
   const dlg = $('#player');
+
+  if (k === 'videos' && isYouTube(f.u)) {
+    const yid = youtubeId(f.u);
+    $('#playerContent').innerHTML = playerShell(x,
+      `<div class="yt-wrap"><iframe id="lectureYt" src="https://www.youtube-nocookie.com/embed/${esc(yid)}?rel=0&modestbranding=1&playsinline=1&autoplay=1" title="${esc(x.title)}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe></div>`,
+      'Playing · official lecture stream',
+      `<a class="download-link" href="https://www.youtube.com/watch?v=${esc(yid)}" target="_blank" rel="noopener">↗ Open on YouTube</a><a class="secondary" href="${esc(support)}" target="_blank" rel="noopener">Help ↗</a>`,
+      related);
+    if (!dlg.open) dlg.showModal();
+    $('#closePlayer').onclick = closePlayer;
+    $('#personalNote').oninput = (e) => { state.notes[x.uid] = e.target.value; persist(); };
+    cleanup = () => {};
+    return;
+  }
 
   if (k === 'videos') {
     $('#playerContent').innerHTML = playerShell(x,

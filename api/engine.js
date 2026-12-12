@@ -71,17 +71,41 @@ function toItem(r, titles, cid) {
     if (arr.some((f) => f.u === u)) return;
     arr.push({ u: u, i: id, c: cid, k: k });
   };
-  [decLink(r.download_link), decLink(r.video_player_url), decLink(r.file_link)].forEach((u) => {
+  /* one lecture can arrive as a direct file, an HLS playlist or a YouTube id */
+  const ytId = (v) => {
+    const s = String(v || '').trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    const m = s.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : '';
+  };
+  const addVideo = (raw) => {
+    const u = decLink(raw) || (/^https?:/i.test(String(raw || '')) ? String(raw) : '');
+    if (!u) return;
+    const yt = ytId(u);
+    if (yt) { push(vids, 'https://www.youtube.com/watch?v=' + yt, 'video'); return; }
     if (['m3u8', 'mp4', 'webm', 'mov', 'mkv'].includes(extOf(u))) push(vids, u, 'video');
+  };
+  [r.download_link, r.video_player_url, r.file_link, r.download_url_higher_version, r.download_url_lower_version].forEach(addVideo);
+  [decLink(r.pdf_link), decLink(r.lecture_summary_url), decLink(r.pdf_summary_link), decLink(r.study_material_link)].forEach((u) => {
+    const clean = u && /^https?:/i.test(u) ? u : '';
+    if (clean && extOf(clean) === 'pdf') push(pdfs, clean, 'pdf');
   });
-  [decLink(r.pdf_link), decLink(r.lecture_summary_url), decLink(r.pdf_summary_link)].forEach((u) => {
-    if (extOf(u) === 'pdf') push(pdfs, u, 'pdf');
-  });
+  if (Array.isArray(r.livestream_links)) {
+    r.livestream_links.forEach((l) => {
+      const u = decLink((l && (l.path || l.url)) || '') || String((l && (l.path || l.url)) || '');
+      if (/^https?:/i.test(u) && ['m3u8', 'mp4'].includes(extOf(u))) push(vids, u, 'video');
+    });
+  }
   if (!vids.length && !pdfs.length) return null;
   /* HLS streams start in a fraction of a second and seek by segment, so they
      always go first - the plain MP4 stays as the download / fallback copy. */
-  const hlsFirst = (f) => (/m3u8/i.test(String(f.u || '')) ? 0 : 1);
-  vids.sort((a, b) => hlsFirst(a) - hlsFirst(b));
+  const rank = (f) => {
+    const u = String(f.u || '');
+    if (/m3u8/i.test(u)) return 0;
+    if (/youtube\.com|youtu\.be/i.test(u)) return 1;
+    return 2;
+  };
+  vids.sort((a, b) => rank(a) - rank(b));
   const item = {
     id: id,
     title: pick(r, ['Title', 'title', 'lecture_name', 'name']) || 'Lesson ' + id,
