@@ -626,9 +626,16 @@ export default async function handler(req, res) {
       const userId = String(body.userId || '');
       /* a batch import must come from a signed-in student, the owner, or the daily cron */
       const wants = Boolean(String(body.key || '') && String(body.key || '') === String(process.env.SYNC_SECRET || '-'));
-      if (!wants && !(await ownerOk(String(body.auth || ''))) && !(token && userId)) {
-        res.status(401).json({ ok: false, error: 'import needs a signed-in account' });
-        return;
+      if (!wants && !(await ownerOk(String(body.auth || '')))) {
+        if (!token || !userId) { res.status(401).json({ ok: false, error: 'import needs a signed-in account' }); return; }
+        /* a token on its own is not enough - the upstream must still accept it, so a
+           made-up token cannot overwrite a batch with an empty/paywalled version. */
+        let live = false;
+        try {
+          const chk = await offGet('/get/mycoursev2?userid=' + encodeURIComponent(userId), token, userId);
+          live = chk.http > 0 && chk.http < 400;
+        } catch (e) { live = false; }
+        if (!live) { res.status(401).json({ ok: false, error: 'session expired — sign in again' }); return; }
       }
       const cid = String(body.courseId || '').replace(/[^0-9]/g, '');
       if (!cid) throw new Error('courseId required');
