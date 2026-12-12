@@ -537,9 +537,24 @@ export default async function handler(req, res) {
       return;
     }
 
+    if (op === 'cronInfo') {
+      const raw = await kvGet('onyx:v9:cron');
+      let last = null;
+      try { last = raw ? JSON.parse(raw) : null; } catch (e) { last = null; }
+      res.setHeader('cache-control', 'no-store');
+      res.status(200).json({ ok: true, last: last });
+      return;
+    }
+
     if (op === 'import') {
       const token = String(body.token || '');
       const userId = String(body.userId || '');
+      /* a batch import must come from a signed-in student, the owner, or the daily cron */
+      const wants = Boolean(String(body.key || '') && String(body.key || '') === String(process.env.SYNC_SECRET || '-'));
+      if (!wants && !adminOk(String(body.auth || '')) && !(token && userId)) {
+        res.status(401).json({ ok: false, error: 'import needs a signed-in account' });
+        return;
+      }
       const cid = String(body.courseId || '').replace(/[^0-9]/g, '');
       if (!cid) throw new Error('courseId required');
       const rows = Array.isArray(body.rows) && body.rows.length ? body.rows.slice(0, 3000) : await contentRows(cid, token, userId);

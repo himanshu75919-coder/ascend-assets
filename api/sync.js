@@ -121,7 +121,7 @@ export default async function handler(req, res) {
   try {
     const now = new Date().toISOString();
     const extra = await readExtra();
-    const out = {};
+    let out = {};
 
     if (op === 'add' || op === 'addMany') {
       const baseCatalog = await baseCatalogList();
