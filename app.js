@@ -177,8 +177,22 @@ function prepare(data) {
   syncSidebar();
 }
 
+/* the quick-access list is rebuilt from the live catalog, so a batch that is hidden
+   or renamed in the admin console never lingers in the sidebar */
+function renderQuickNav() {
+  const nav = document.querySelector('.batch-nav');
+  if (!nav) return;
+  const top = courses.slice(0, 5);
+  const icons = { g: '🔵', r: '🟣', e: '🟢', m: '🟠' };
+  nav.innerHTML = top.map((c, i) => {
+    const icon = icons[c.id] || ['🔵', '🟣', '🟢', '🟠', '🔴'][i % 5];
+    const label = c.shortName || c.name || c.id;
+    return `<a href="${esc(path(c))}">${icon} <span>${esc(String(label).slice(0, 18))}</span><b>${String(c.chapters.length).padStart(2, '0')}</b></a>`;
+  }).join('');
+}
 /* keep the sidebar badges honest: real chapter counts from the live catalog */
 function syncSidebar() {
+  renderQuickNav();
   document.querySelectorAll('.batch-nav a').forEach((a) => {
     const m = /^#course\/([^/]+)/.exec(a.getAttribute('href') || '');
     if (!m) return;
