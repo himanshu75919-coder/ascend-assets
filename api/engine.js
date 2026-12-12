@@ -270,6 +270,20 @@ async function guardOp(op, body, req, res) {
     res.status(200).json({ ok: true, cleared: keys.length, at: new Date().toISOString() });
     return;
   }
+  if (op === 'authReset2fa' && String(body.key || '')) {
+    /* lost authenticator / lost only device: reset with the Vercel SYNC_SECRET + password */
+    const keyOk = String(body.key) === String(process.env.SYNC_SECRET || '-');
+    if (!keyOk) { res.status(401).json({ ok: false, error: 'not allowed' }); return; }
+    const cred0 = await adminCred();
+    if (!cred0) { res.status(500).json({ ok: false, error: 'admin credential missing' }); return; }
+    if (shaPass(cred0.salt, String(body.password || '')) !== cred0.hash) { res.status(401).json({ ok: false, error: 'Password is wrong' }); return; }
+    const a0 = await readAuth();
+    a0.secret = ''; a0.pending = ''; a0.activatedAt = ''; a0.devices = []; a0.pendingDevices = [];
+    await saveAuth(a0);
+    await clearThrottle([throttleKey('admin', 'onyx'), throttleKey('ip', ipOf(req) || 'n/a')]);
+    res.status(200).json({ ok: true, reset: true, via: 'sync-key', at: new Date().toISOString() });
+    return;
+  }
   if (op === 'authInit') {
     const user = String(body.user || body.email || '').trim().toLowerCase();
     const pass = String(body.password || '');
@@ -393,6 +407,9 @@ async function guardOp(op, body, req, res) {
     return;
   }
   if (op === 'authReset2fa') {
+    /* owner recovery path: works without a session when the SYNC_SECRET is given
+       (useful after losing the authenticator or the only approved device). */
+    const viaKey = String(body.key || '') && String(body.key || '') === String(process.env.SYNC_SECRET || '-');
     const cred = await adminCred();
     if (!cred) throw new Error('admin credential missing');
     if (shaPass(cred.salt, String(body.password || '')) !== cred.hash) throw new Error('Password is wrong');
