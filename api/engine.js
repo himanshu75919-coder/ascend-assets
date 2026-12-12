@@ -212,12 +212,26 @@ function totpOk(secretB32, code) {
   return false;
 }
 function mint(payload, ms) {
-  const p = JSON.stringify(Object.assign({}, payload, { x: Date.now() + (ms || 300000) }));
+  const p = JSON.stringify(Object.assign({}, payload, { i: Date.now(), x: Date.now() + (ms || 300000) }));
   return b64u(p) + '.' + b64u(crypto.createHmac('sha256', secret()).update(p).digest());
 }
 function readToken(t) {
   if (!adminOk(t)) return null;
   try { return JSON.parse(unb64(t.split('.')[0]).toString('utf8')); } catch (e) { return null; }
+}
+/* "sign out everywhere" writes a kick stamp; every token minted before it dies at once */
+async function kickedAt() {
+  try { const a = await readAuth(); return Number(a.kickAt || 0); } catch (e) { return 0; }
+}
+async function sessionFresh(p) {
+  if (!p) return false;
+  const k = await kickedAt();
+  return !(k && Number(p.i || 0) < k);
+}
+async function ownerOk(t) {
+  const p = readToken(t);
+  if (!p || !p.e) return null;
+  return (await sessionFresh(p)) ? p : null;
 }
 async function readAuth() {
   try { const raw = await kvGet(AUTH_KEY); if (raw) { const j = JSON.parse(raw); if (j && typeof j === 'object') return j; } } catch (e) {}
@@ -361,7 +375,7 @@ async function guardOp(op, body, req, res) {
     return;
   }
   /* everything below needs a full owner session */
-  const t = readToken(String(body.auth || ''));
+  const t = await ownerOk(String(body.auth || ''));
   if (!t || !t.e) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
   if (op === 'authWho') {
     const a = await readAuth();
@@ -422,8 +436,9 @@ async function guardOp(op, body, req, res) {
   if (op === 'authKickAll') {
     const a = await readAuth();
     a.devices = []; a.pendingDevices = [];
+    a.kickAt = Date.now();
     await saveAuth(a);
-    res.status(200).json({ ok: true, devices: 0 });
+    res.status(200).json({ ok: true, devices: 0, sessionsRevoked: true, at: new Date(a.kickAt).toISOString() });
     return;
   }
   res.status(400).json({ ok: false, error: 'unknown guard op' });
@@ -503,7 +518,7 @@ export default async function handler(req, res) {
       return;
     }
     if (op === 'saveSettings') {
-      if (!adminOk(String(body.auth || ''))) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
+      if (!(await ownerOk(String(body.auth || '')))) { res.status(401).json({ ok: false, error: 'admin sign in required' }); return; }
       const clean = cleanSettings(body);
       await kvSet(SET_KEY, JSON.stringify(clean));
       res.status(200).json({ ok: true, settings: clean });
@@ -517,7 +532,7 @@ export default async function handler(req, res) {
     }
 
     if (op === 'saveSite') {
-      if (!adminOk(body.auth || '')) { res.status(401).json({ ok: false, error: 'Admin login required' }); return; }
+      if (!(await ownerOk(body.auth || ''))) { res.status(401).json({ ok: false, error: 'Admin login required' }); return; }
       const copy = body.copy && typeof body.copy === 'object' ? body.copy : null;
       if (!copy) throw new Error('copy object required');
       const text = JSON.stringify(copy);
@@ -611,7 +626,7 @@ export default async function handler(req, res) {
       const userId = String(body.userId || '');
       /* a batch import must come from a signed-in student, the owner, or the daily cron */
       const wants = Boolean(String(body.key || '') && String(body.key || '') === String(process.env.SYNC_SECRET || '-'));
-      if (!wants && !adminOk(String(body.auth || '')) && !(token && userId)) {
+      if (!wants && !(await ownerOk(String(body.auth || ''))) && !(token && userId)) {
         res.status(401).json({ ok: false, error: 'import needs a signed-in account' });
         return;
       }
