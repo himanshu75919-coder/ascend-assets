@@ -232,28 +232,71 @@ const shaPass = (salt, pass) => crypto.createHash('sha256').update(salt + ':' + 
 const ipOf = (req) => String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket && req.socket.remoteAddress || '').trim().slice(0, 45);
 const uaOf = (req) => String(req.headers['user-agent'] || '').slice(0, 160);
 
+const LOCK_MS = 15 * 60 * 1000;
+const LOCK_TRIES = 5;
+/* one shared counter for the single admin account + one per IP: rotating the
+   alias (admin / owner / email) or the letter case cannot buy extra attempts,
+   and a spent lock really expires after 15 minutes instead of lasting forever. */
+function throttleKey(kind, val) {
+  return THROTTLE + ':' + kind + ':' + crypto.createHash('sha1').update(String(val)).digest('hex').slice(0, 12);
+}
+async function readThrottle(key) {
+  let th = { n: 0, at: 0 };
+  try { const raw = await kvGet(key); if (raw) th = JSON.parse(raw) || th; } catch (e) {}
+  if (th.n >= LOCK_TRIES && Date.now() - Number(th.at || 0) > LOCK_MS) th = { n: 0, at: 0 };
+  return th;
+}
+async function bumpThrottle(keys) {
+  let worst = { n: 0, at: Date.now() };
+  for (const key of keys) {
+    const th = await readThrottle(key);
+    const next = { n: (th.n || 0) + 1, at: Date.now() };
+    await kvSet(key, JSON.stringify(next)).catch(() => {});
+    if (next.n > worst.n) worst = next;
+  }
+  return worst;
+}
+const clearThrottle = (keys) => Promise.all(keys.map((k) => kvSet(k, JSON.stringify({ n: 0, at: Date.now() })).catch(() => {})));
+
 async function guardOp(op, body, req, res) {
+  if (op === 'authUnlock') {
+    /* owner escape hatch: SYNC_SECRET or an already valid owner token clears every lock */
+    const key = String(body.key || '');
+    const viaKey = key && key === String(process.env.SYNC_SECRET || '-');
+    if (!viaKey && !adminOk(String(body.auth || ''))) { res.status(401).json({ ok: false, error: 'not allowed' }); return; }
+    const ip = ipOf(req);
+    const keys = [throttleKey('admin', 'onyx'), throttleKey('ip', ip || 'n/a')];
+    await clearThrottle(keys);
+    res.status(200).json({ ok: true, cleared: keys.length, at: new Date().toISOString() });
+    return;
+  }
   if (op === 'authInit') {
     const user = String(body.user || body.email || '').trim().toLowerCase();
     const pass = String(body.password || '');
     const cred = await adminCred();
     if (!cred) { res.status(500).json({ ok: false, error: 'admin credential missing' }); return; }
-    const tk = THROTTLE + ':' + crypto.createHash('sha1').update(user).digest('hex').slice(0, 12);
-    let th = { n: 0, at: 0 };
-    try { const raw = await kvGet(tk); if (raw) th = JSON.parse(raw) || th; } catch (e) {}
+    const ip = ipOf(req);
+    const tk = throttleKey('admin', 'onyx');
+    const ipk = throttleKey('ip', ip || 'n/a');
+    const th = await readThrottle(tk);
+    const thIp = await readThrottle(ipk);
+    const lockedFor = Math.max(th.n >= LOCK_TRIES ? LOCK_MS - (Date.now() - Number(th.at || 0)) : 0, thIp.n >= LOCK_TRIES * 3 ? LOCK_MS - (Date.now() - Number(thIp.at || 0)) : 0);
+    if (lockedFor > 0) {
+      res.status(429).json({ ok: false, error: 'Too many wrong attempts. Try again in ' + Math.ceil(lockedFor / 60000) + ' min.', locked: Math.ceil(lockedFor / 1000) });
+      return;
+    }
     const aliases = [String(cred.email).toLowerCase(), 'himanshu', 'admin', 'owner'];
     const passOk = aliases.indexOf(user) >= 0 && shaPass(cred.salt, pass) === cred.hash;
     if (!passOk) {
-      th = { n: (th.n || 0) + 1, at: Date.now() };
-      await kvSet(tk, JSON.stringify(th)).catch(() => {});
-      if (th.n >= 5) {
+      const worst = await bumpThrottle([tk, ipk]);
+      if (worst.n >= LOCK_TRIES) {
         res.status(429).json({ ok: false, error: 'Too many wrong attempts. Locked for 15 minutes.', locked: 900 });
         return;
       }
-      res.status(401).json({ ok: false, error: 'Wrong username or password', attempts: th.n, left: Math.max(0, 5 - th.n) });
+      res.status(401).json({ ok: false, error: 'Wrong username or password', attempts: worst.n, left: Math.max(0, LOCK_TRIES - worst.n) });
       return;
     }
-    await kvSet(tk, JSON.stringify({ n: 0, at: Date.now() })).catch(() => {});
+    await clearThrottle([tk, ipk]);
     const a = await readAuth();
     if (!a.login) { a.login = cred.email; await saveAuth(a); }
     res.status(200).json({ ok: true, stage: a.secret ? 'totp' : 'setup', ticket: mint({ u: cred.email, s: 'totp' }, 600000), email: cred.email, devices: (a.devices || []).length });
