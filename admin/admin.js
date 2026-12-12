@@ -174,6 +174,7 @@ const TABS = [
   ['overview', '◈', 'Overview'],
   ['controls', '⚙', 'Controls'],
   ['batches', '▦', 'Batches'],
+  ['insights', '▲', 'Insights'],
   ['words', '✎', 'Site words'],
   ['security', '⛨', 'Security'],
 ];
@@ -207,12 +208,13 @@ function renderApp() {
 async function renderTab() {
   const v = el('#view');
   const t = el('#tt'); const s = el('#ts');
-  const titles = { overview: ['Overview', 'What is live on the site right now.'], controls: ['Controls', 'Maintenance, logins, links and every on/off switch.'], batches: ['Batches', 'Official engine: detect purchases, import in one click.'], words: ['Site words', 'Every heading, label and button on the public site.'], security: ['Security', 'Password, authenticator and approved devices.'] };
+  const titles = { overview: ['Overview', 'What is live on the site right now.'], controls: ['Controls', 'Maintenance, logins, links and every on/off switch.'], batches: ['Batches', 'Official engine: detect purchases, import in one click.'], words: ['Site words', 'Every heading, label and button on the public site.'], security: ['Security', 'Password, authenticator and approved devices.'], insights: ['Insights', 'Live usage from Supabase, student reports and sync health.'] };
   if (t) t.textContent = titles[tab][0];
   if (s) s.textContent = titles[tab][1];
   if (tab === 'overview') return renderOverview(v);
   if (tab === 'controls') return renderControls(v);
   if (tab === 'batches') return renderBatches(v);
+  if (tab === 'insights') return renderInsights(v);
   if (tab === 'words') return renderWords(v);
   if (tab === 'security') return renderSecurity(v);
 }
@@ -403,6 +405,38 @@ async function renderControls(v) {
       el('#cState').textContent = 'error';
     }
   };
+}
+
+
+/* ---------------- insights (Supabase) ---------------- */
+async function renderInsights(v) {
+  v.innerHTML = '<div class="empty">Loading insights…</div>';
+  const j = await api({ op: 'stats' });
+  if (!j || !j.ok) {
+    v.innerHTML = `<div class="card"><h2>Insights</h2><p class="lead">Analytics is not answering yet: ${esc((j && j.error) || 'unknown error')}</p>
+      <p class="lead">Check that SUPABASE_URL and SUPABASE_SERVICE_KEY are set on the Vercel project.</p></div>`;
+    return;
+  }
+  const s = j.stats || {};
+  const kinds = s.byKind || {};
+  const bars = Object.keys(kinds).length ? Object.keys(kinds).map((k) => {
+    const n = Number(kinds[k]) || 0;
+    const max = Math.max.apply(null, Object.values(kinds).map(Number).concat([1]));
+    return `<div class="item"><div><b>${esc(k)}</b><div class="bar" style="height:8px;border-radius:6px;background:linear-gradient(90deg,#4d8dff ${Math.round(n / max * 100)}%,#1b2431 0);width:180px"></div></div><span class="tag ok">${n}</span></div>`;
+  }).join('') : '<div class="empty">No events yet — open the site once.</div>';
+  const courses = (s.topCourses || []).map((c) => `<tr><td><b>${esc(c.course_id)}</b></td><td>${Number(c.n) || 0}</td></tr>`).join('') || '<tr><td colspan="2" class="empty">No data yet</td></tr>';
+  const reports = (s.reports || []).map((r) => `<div class="item"><div><b>${esc(String(r.message || '').slice(0, 90))}</b><div class="meta">${esc(r.course_id || '—')} · ${esc(r.kind || '')} · ${new Date(r.created_at).toLocaleString()}</div></div><span class="tag">${esc(r.status || 'open')}</span></div>`).join('') || '<div class="empty">No student reports.</div>';
+  const sync = (s.sync || []).map((r) => `<div class="item"><div><b>${r.ok ? '✓ sync ok' : '✕ sync failed'} · ${r.batches} batches / ${r.rows} rows</b><div class="meta">${new Date(r.created_at).toLocaleString()}${r.duration_ms ? ' · ' + Math.round(r.duration_ms / 1000) + 's' : ''}</div></div>${r.run_url ? `<a class="btn soft sm" href="${esc(r.run_url)}" target="_blank" rel="noopener">log ↗</a>` : ''}</div>`).join('') || '<div class="empty">No sync runs recorded yet.</div>';
+  v.innerHTML = `
+    <div class="grid k3">
+      <div class="card"><h2>${Number(s.last24) || 0}</h2><p class="lead">events in the last 24 hours</p></div>
+      <div class="card"><h2>${Number(s.last7) || 0}</h2><p class="lead">events in the last 7 days</p></div>
+      <div class="card"><h2>${Number(s.total) || 0}</h2><p class="lead">events all time</p></div>
+    </div>
+    <div class="card"><h2>What students actually open</h2><p class="lead">Last 7 days, by activity.</p><div class="list">${bars}</div></div>
+    <div class="card"><h2>Most used batches</h2><table><thead><tr><th>Batch</th><th>Events</th></tr></thead><tbody>${courses}</tbody></table></div>
+    <div class="card"><h2>Student reports</h2><p class="lead">Sent from the site when a file or lecture does not open.</p><div class="list">${reports}</div></div>
+    <div class="card"><h2>Premium sync</h2><p class="lead">Every GitHub Actions refresh lands here.</p><div class="list">${sync}</div></div>`;
 }
 
 /* ---------------- batches ---------------- */

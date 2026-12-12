@@ -1181,6 +1181,32 @@ function renderBatches(list) {
 }
 
 /* ---------------- router ---------------- */
+
+/* anonymous, first-party usage signal — powers the admin insights panel.
+   Fire-and-forget: it never blocks a click and it never carries a password or token. */
+const hasTracked = new Set();
+function track(kind, extra) {
+  try {
+    const body = JSON.stringify(Object.assign({
+      op: 'track', kind,
+      courseId: activeCourse ? activeCourse.id : '',
+      device: /Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop',
+      session: (function () {
+        let s = sessionStorage.getItem('onyx.session');
+        if (!s) { s = Math.random().toString(36).slice(2, 12); sessionStorage.setItem('onyx.session', s); }
+        return s;
+      })(),
+    }, extra || {}));
+    if (navigator.sendBeacon) { navigator.sendBeacon('/api/engine', new Blob([body], { type: 'application/json' })); return; }
+    fetch('/api/engine', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  } catch (e) {}
+}
+function trackOnce(key, kind, extra) {
+  if (hasTracked.has(key)) return;
+  hasTracked.add(key);
+  track(kind, extra);
+}
+
 function navigate() {
   const a = location.hash.slice(1).split('/');
   page = ['dashboard', 'batches', 'course', 'notes', 'tests', 'saved', 'search', 'new', 'admin', 'site'].includes(a[0]) ? a[0] : 'dashboard';
@@ -1194,6 +1220,7 @@ function navigate() {
   limit = 36;
   render();
   window.scrollTo(0, 0);
+  track('view', { label: (page + (activeCourse ? ':' + activeCourse.id : '')).slice(0, 80) });
 }
 
 /* ---------------- player ---------------- */
@@ -1220,6 +1247,7 @@ function playerShell(x, bodyHtml, statusText, toolsHtml, extraHtml) {
 async function openPlayer(uid, k = 'videos', index = 0) {
   const x = map[uid];
   if (!x) return;
+  trackOnce(uid + ':' + k, k === 'pdfs' ? 'pdf' : k === 'tests' ? 'share' : 'video', { itemId: uid });
   if (!x[k] || !x[k].length) k = x.videos.length ? 'videos' : x.pdfs.length ? 'pdfs' : 'tests';
   let f = x[k][index] || x[k][0];
   if (!f) return;
