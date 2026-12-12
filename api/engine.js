@@ -478,6 +478,7 @@ const SET_DEFAULT = {
   features: { notes: true, tests: true, saved: true, search: true, newPage: true, autosync: true, pdfLibrary: true },
   links: { supportHandle: 'StudyOnyx' },
   banner: { on: false, text: '', link: '' },
+  batches: { hidden: [], order: [] },
   updatedAt: null,
 };
 const HOST_OK = ['ascend-toppers.vercel.app', 'ascend-toppers-himanshu75919-coder.vercel.app'];
@@ -519,6 +520,10 @@ function cleanSettings(body) {
     },
     links: { supportHandle: String(d.links.supportHandle || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) },
     banner: { on: bool(d.banner.on), text: String(d.banner.text || '').slice(0, 200), link: String(d.banner.link || '').slice(0, 300) },
+    batches: {
+      hidden: (Array.isArray(d.batches && d.batches.hidden) ? d.batches.hidden : []).map((x) => String(x).slice(0, 40)).slice(0, 80),
+      order: (Array.isArray(d.batches && d.batches.order) ? d.batches.order : []).map((x) => String(x).slice(0, 40)).slice(0, 80),
+    },
     updatedAt: new Date().toISOString(),
   };
 }

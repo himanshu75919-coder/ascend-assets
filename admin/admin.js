@@ -288,6 +288,14 @@ const FEATURE_LABELS = {
 async function renderControls(v) {
   v.innerHTML = '<div class="empty">Loading controls…</div>';
   const j = await api({ op: 'getSettings' });
+  let cat = { courses: [] };
+  try { cat = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json()); } catch (e) {}
+  const courseList = (cat.courses || []).map((c) => ({
+    id: String(c.id),
+    name: String(c.name || c.id),
+    items: (c.items || []).length,
+    videos: (c.items || []).reduce((n, i) => n + (i.videos || []).length, 0),
+  }));
   const st = (j && j.settings) || {};
   const m = st.maintenance || {};
   const lg = st.login || {};
@@ -342,11 +350,22 @@ async function renderControls(v) {
       <p class="lead">Jo band karoge wo nav se hat jayega aur route block ho jayega.</p>
       <div class="list">${Object.keys(FEATURE_LABELS).map((k) => sw('features.' + k, f[k] !== false, FEATURE_LABELS[k], '')).join('')}</div>
     </div>
+    <div class="card">
+      <h2>Batches on the site</h2>
+      <p class="lead">Kisi bhi batch ko chhupa sakte ho — students ko nav, list aur route me nahi dikhega. Data delete nahi hota.</p>
+      <div class="list" id="cBatches">
+        ${courseList.map((c) => `
+          <label class="item" style="cursor:pointer">
+            <div><b>${esc(c.name)}</b><div class="meta">${esc(c.id)} · ${c.items} lessons · ${c.videos} videos</div></div>
+            <span class="row"><input type="checkbox" data-batch="${esc(c.id)}" ${((st.batches && st.batches.hidden) || []).indexOf(c.id) < 0 ? 'checked' : ''} style="width:18px;height:18px;accent-color:#4d8dff"><span class="tag">show</span></span>
+          </label>`).join('')}
+      </div>
+    </div>
     <div class="sticky-actions"><div class="row between"><span class="pill" id="cState">ready</span>
       <div class="row"><button class="btn soft" id="cReload">Reload</button><button class="btn" id="cSave">Save controls</button></div></div></div>`;
 
   const readAll = () => {
-    const settings = { maintenance: {}, login: {}, joinGate: {}, features: {}, links: {}, banner: {} };
+    const settings = { maintenance: {}, login: {}, joinGate: {}, features: {}, links: {}, banner: {}, batches: {} };
     v.querySelectorAll('[data-flag]').forEach((cb) => {
       const [g, k] = cb.dataset.flag.split('.');
       settings[g][k] = cb.checked;
@@ -357,9 +376,17 @@ async function renderControls(v) {
       const [g, k] = inp.dataset.txt.split('.');
       settings[g][k] = inp.value;
     });
+    const hidden = [];
+    v.querySelectorAll('[data-batch]').forEach((cb) => {
+      const tag = cb.parentElement.querySelector('.tag');
+      if (tag) tag.textContent = cb.checked ? 'show' : 'hidden';
+      if (!cb.checked) hidden.push(cb.dataset.batch);
+    });
+    settings.batches = { hidden: hidden };
     return settings;
   };
   v.querySelectorAll('[data-flag]').forEach((cb) => { cb.onchange = readAll; });
+  v.querySelectorAll('[data-batch]').forEach((cb) => { cb.onchange = readAll; });
   el('#cReload').onclick = () => renderControls(v);
   el('#cSave').onclick = async () => {
     const btn = el('#cSave'); btn.disabled = true; btn.textContent = 'Saving…';

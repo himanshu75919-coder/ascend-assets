@@ -1686,6 +1686,10 @@ async function boot() {
     const res = await fetch('/api/data');
     if (!res.ok) throw new Error('catalog ' + res.status);
     const data = await res.json();
+    const hidden = (SITE && SITE.batches && Array.isArray(SITE.batches.hidden)) ? SITE.batches.hidden : [];
+    if (hidden.length && Array.isArray(data.courses)) {
+      data.courses = data.courses.filter((c) => hidden.indexOf(String(c.id)) < 0);
+    }
     prepare(data);
     const boot = $('#bootLine');
     if (boot) boot.remove();
