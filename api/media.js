@@ -116,6 +116,11 @@ export default async function handler(req, res) {
       return;
     }
     const h2 = {};
+    /* signed appx files answer 403/404 without the official-site referer */
+    if (/appx\.co\.in|kaxa\.in|classx\.co\.in/i.test(absU)) {
+      h2.referer = 'https://parmaracademy.classx.co.in/';
+      h2.origin = 'https://parmaracademy.classx.co.in';
+    }
     const r0 = url.searchParams.get('start');
     const r1 = url.searchParams.get('end');
     if (r0 !== null && r1 !== null) {

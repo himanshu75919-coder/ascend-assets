@@ -882,6 +882,38 @@ async function offDecrypt(value) {
   }
 }
 
+/* Premium ClassX links are signed and expire after a while. Before opening a PDF or a
+   test we quietly pull that one row again with the student's own token and use the
+   fresh signed link, so nothing looks "broken" hours later. */
+async function freshFileUrl(f) {
+  const cur = isUrl(f && f.u) ? f.u : '';
+  if (!user || !user.token || !f || !f.i) return cur;
+  const cid = String(f.c || '').replace(/[^0-9]/g, '');
+  if (!cid) return cur;
+  const isAppx = /appx\.co\.in|kaxa\.in|classx\.co\.in/i.test(cur);
+  if (cur && !isAppx) return cur;
+  try {
+    for (let start = 0; start <= 90; start += 10) {
+      const r = await autoOff('/get/course_class_freecontentv2?courseid=' + cid + '&start=' + start + '&folder_wise_course=1', { token: user.token, userId: user.userId });
+      const arr = Array.isArray(r.json) ? r.json : ((r.json && r.json.data) || []);
+      if (!arr.length) break;
+      const row = arr.find((x) => String(x.id) === String(f.i));
+      if (row) {
+        const tries = f.k === 'pdf'
+          ? [row.pdf_link, row.study_material_link, row.file_link, row.lecture_summary_url]
+          : [row.download_link, row.video_player_url, row.file_link];
+        for (const raw of tries) {
+          const u = await offDecrypt(raw);
+          if (isUrl(u) && (!f.k || f.k === 'pdf' ? /\.pdf(\?|$)/i.test(u) || f.k !== 'pdf' : true)) return u;
+        }
+        break;
+      }
+      if (arr.length < 10) break;
+    }
+  } catch (e) {}
+  return cur;
+}
+
 /* ---- HLS playback (official batches are .m3u8) ---- */
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
@@ -1190,6 +1222,10 @@ async function openPlayer(uid, k = 'videos', index = 0) {
   if (k === 'pdfs' && !pdfLike(f.u) && x.pdfs && x.pdfs.length) {
     const alt = x.pdfs.find((q) => pdfLike(q.u)) || x.pdfs[0];
     f = alt.c && alt.i ? await offResolve(alt) : alt;
+  }
+  if ((k === 'pdfs' || k === 'tests') && f.u) {
+    const fresh = await freshFileUrl(f);
+    if (fresh && fresh !== f.u) f = Object.assign({}, f, { u: fresh });
   }
   cleanup();
   const related = `<div class="player-related"><h3>Everything for this lesson</h3>${actions(x)}<label class="note-label" for="personalNote">Personal notes · saved only in this browser</label><textarea id="personalNote" placeholder="Write a quick note…">${esc(state.notes[x.uid] || '')}</textarea></div>`;
